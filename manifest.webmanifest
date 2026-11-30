@@ -1,0 +1,38 @@
+{
+  "name": "21 วันฟันดี Plus",
+  "short_name": "ฟันดี Plus",
+  "description": "เกมฝึกดูแลฟันสำหรับเด็ก แยกช่วงอายุ 0–3 ปี และ 3–6 ปี เกมละลิงก์: แปรงฟัน เลือกอาหาร เลิกขวดนม อุดฟัน ไหมขัดฟัน",
+  "lang": "th",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#8fdcff",
+  "theme_color": "#8fdcff",
+  "categories": [
+    "education",
+    "health",
+    "kids"
+  ],
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

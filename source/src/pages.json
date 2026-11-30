@@ -1,0 +1,10 @@
+[
+  { "id": "brush03", "no": "1.1", "file": "1-1-brush.html", "label": "เกมแปรงฟัน",          "js": ["22-canvas-art", "48-brushkit", "50-brush03"] },
+  { "id": "food03",  "no": "1.2", "file": "1-2-food.html",  "label": "เลือกอาหารให้เหมาะสม", "js": ["22-canvas-art", "25-foods", "55-food"] },
+  { "id": "cup03",   "no": "1.3", "file": "1-3-cup.html",   "label": "เลิกกินนมจากจุกนม",    "js": ["60-cup"] },
+  { "id": "brush36", "no": "2.1", "file": "2-1-brush.html", "label": "เกมแปรงฟัน",          "js": ["22-canvas-art", "48-brushkit", "52-brush36"] },
+  { "id": "fill36",  "no": "2.2", "file": "2-2-fill.html",  "label": "เกมอุดฟัน",           "js": ["ld", "65-fill"] },
+  { "id": "floss36", "no": "2.3", "file": "2-3-floss.html", "label": "ไหมขัดฟัน",           "js": ["22-canvas-art", "48-brushkit", "70-floss"] },
+  { "id": "food36",  "no": "2.4", "file": "2-4-food.html",  "label": "เลือกอาหารให้เหมาะสม", "js": ["22-canvas-art", "25-foods", "55-food"] },
+  { "id": "cup36",   "no": "2.5", "file": "2-5-cup.html",   "label": "เลิกกินนมจากจุกนม",    "js": ["60-cup"] }
+]

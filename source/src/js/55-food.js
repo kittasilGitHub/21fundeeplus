@@ -1,0 +1,226 @@
+/* ================= food games: 0–3 feed the bear (pick one of two), 3–6 sort onto the right plate ================= */
+function foodImg(id, cls = '') { return h('img', { src: foodIcon(id), alt: '', class: cls, draggable: 'false' }); }
+function flyImg(src, from, to, sec = 0.6, size = 110) {
+  const el = h('div', { class: 'dragfood', style: `width:${size}px;height:${size}px` }, h('img', { src, alt: '' }));
+  document.body.append(el);
+  const place = (x, y, s) => { el.style.transform = `translate(${x - size / 2}px,${y - size / 2}px) scale(${s})`; el.style.left = '0'; el.style.top = '0'; };
+  place(from[0], from[1], 1);
+  return tween(sec, k => {
+    const x = lerp(from[0], to[0], k), y = lerp(from[1], to[1], k) - Math.sin(k * Math.PI) * 90;
+    place(x, y, lerp(1, 0.35, k));
+  }, ease.inOut).then(() => el.remove(), () => el.remove());
+}
+
+/* ---------- 0–3: ป้อนอาหารปุยฝ้าย ---------- */
+views.food03 = {
+  title: 'ป้อนอาหารปุยฝ้าย', group: '03', child: true, music: 'day',
+  enter(root) {
+    root.className = 'scene-view';
+    const life = L;
+    const goods = shuffle(GOOD_FOODS.slice()), bads = shuffle(BAD_FOODS.slice());
+    const N = goods.length;
+    const score = h('div', { class: 'score', 'aria-label': 'จำนวนรอบ' });
+    for (let i = 0; i < N; i++) score.append(h('i'));
+    const { card, svg } = sceneCard(kitchenScene(), 'kitchen');
+    const bear = this.bear = new Bear(svg.querySelector('.bear-slot'));
+    bearHold(bear, null);
+    const bubble = makeBubble(card);
+    const choose = h('div', { class: 'choose' });
+    const hint = h('p', { class: 'hint', text: 'ผู้ปกครองอ่านชื่ออาหารให้ลูกฟัง แล้วชวนลูกแตะอาหารที่ควรกิน' });
+    root.append(score, card, choose, hint);
+    let round = 0, busy = false;
+    const mouth = () => bear.toClient(200, 228);
+    const draw = () => {
+      choose.innerHTML = '';
+      const good = goods[round], bad = bads[round % bads.length];
+      const pair = Math.random() < 0.5 ? [good, bad] : [bad, good];
+      pair.forEach(f => {
+        const b = h('button', { class: 'food', type: 'button', 'aria-label': f.name }, foodImg(f.id), h('b', { text: f.name }));
+        b.addEventListener('click', () => pickFood(f, b));
+        choose.append(b);
+      });
+      bubble.set(round === 0 ? 'ปุยฝ้ายหิวแล้ว ป้อนอาหารที่ดีต่อฟันนะ' : pick(['อันไหนดีต่อฟันนะ', 'ป้อนอะไรดีน้า', 'หิวอีกแล้ว']), true, bear);
+    };
+    const pickFood = async (f, b) => {
+      if (busy || b.disabled) return;
+      Sound.unlock();
+      if (!f.good) {
+        SFX.wrong(); b.classList.add('no'); b.disabled = true;
+        bear.setMouth('frown'); bear.setEyes('sad'); bear.shakeHead();
+        bubble.set(f.say + ' ไม่เอาดีกว่า', true, bear);
+        life.timeout(() => { bear.setMouth('smile'); bear.setEyes('open'); }, 1400);
+        return;
+      }
+      busy = true;
+      $$('button', choose).forEach(x => { x.disabled = true; if (x !== b) x.style.opacity = '.4'; });
+      b.classList.add('gone');
+      bear.setMouth('open'); bear.setEyes('open');
+      await flyImg(foodIcon(f.id), centerOf(b), mouth(), 0.65, 120);
+      if (!life.alive) return;
+      SFX.chomp(); bear.chew(1.3); bear.setEyes('happy');
+      life.timeout(() => SFX.chomp(), 260); life.timeout(() => SFX.chomp(), 520);
+      const [x, y] = mouth(); FX.hearts(x, y - 30, 6); FX.sparkle(x, y, 8);
+      bubble.set(f.say, true, bear);
+      $$('i', score)[round].classList.add('ok');
+      round++;
+      await life.wait(1900);
+      bear.setMouth('smile'); bear.setEyes('open');
+      if (round >= N) return finish();
+      busy = false; draw();
+    };
+    const finish = () => {
+      bear.hop(20); bear.setEyes('happy');
+      bubble.set('อิ่มแล้ว ฟันแข็งแรงด้วย ขอบคุณนะ', true, bear);
+      life.timeout(() => finishSheet('food03', {
+        pic: `<div class="row center" style="gap:2px">${GOOD_FOODS.map(f => `<img src="${foodIcon(f.id)}" alt="${f.name}" style="width:44px;height:44px">`).join('')}</div>`,
+        title: 'ปุยฝ้ายอิ่มแล้ว!',
+        text: 'อาหารที่ควรกิน: นมจืด ไข่ต้ม ฟักทอง กล้วย แตงโม บร็อคโคลี่ อะโวคาโด ส่วนน้ำอัดลม ลูกอม ช็อกโกแลต คุกกี้ โดนัท ไอศกรีม ไม่ควรกิน'
+      }), 1500);
+    };
+    const slot = svg.querySelector('.bear-slot'); slot.classList.add('tap');
+    slot.addEventListener('click', () => { if (busy) return; Sound.unlock(); SFX.giggle(); bear.hop(14); const [x, y] = bear.toClient(200, 150); FX.hearts(x, y, 4); });
+    this.debug = () => ({ round, N, busy, buttons: $$('button', choose).map(b => b.getAttribute('aria-label')) });
+    draw();
+  },
+  update(dt) { if (this.bear) this.bear.update(dt); },
+  exit() { this.bear = null; }
+};
+
+/* ---------- 3–6: จัดจานฟันดี (drag or tap) ---------- */
+function tableScene() {
+  const p = uid('tb');
+  return `<defs><pattern id="${p}c" width="60" height="60" patternUnits="userSpaceOnUse"><rect width="60" height="60" fill="#fff"/><rect width="30" height="30" fill="#ff9db4" opacity=".55"/><rect x="30" y="30" width="30" height="30" fill="#ff9db4" opacity=".55"/></pattern>
+  <pattern id="${p}w" width="44" height="44" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="3.5" fill="#ffe39a"/><circle cx="33" cy="33" r="3.5" fill="#ffe39a"/></pattern></defs>
+  <rect x="-900" y="-900" width="2200" height="1800" fill="#fff3c4"/><rect x="-900" y="-900" width="2200" height="1800" fill="url(#${p}w)"/>
+  <path d="M-900 230H1300V1300H-900Z" fill="url(#${p}c)"/><path d="M-900 230H1300" stroke="${C.ink}" stroke-width="6"/>
+  <ellipse cx="200" cy="300" rx="150" ry="52" fill="#ffffff" stroke="${C.ink}" stroke-width="6"/><ellipse cx="200" cy="300" rx="112" ry="36" fill="#f3fbff" stroke="#bfe2f5" stroke-width="4"/>
+  <g class="buddy" transform="translate(330 120) scale(.42)">${toothBuddySVG()}</g>`;
+}
+views.food36 = {
+  title: 'จัดจานฟันดี', group: '36', child: true, music: 'day',
+  enter(root) {
+    root.className = 'scene-view';
+    const life = L;
+    const list = shuffle(FOODS.slice());
+    const pill = h('div', { class: 'pill', style: 'align-self:center' });
+    const { card, svg } = sceneCard(tableScene(), 'table', '0 20 400 400');
+    const why = h('div', { class: 'why' });
+    card.append(why);
+    const bubble = makeBubble(card);
+    const pileG = h('div', { class: 'pile' }), pileB = h('div', { class: 'pile' });
+    const binG = h('button', { class: 'bin good', type: 'button', 'aria-label': 'ควรกิน' }, h('b', { html: '✓ ควรกิน' }), h('small', { text: 'ดีต่อฟันและร่างกาย' }), pileG);
+    const binB = h('button', { class: 'bin bad', type: 'button', 'aria-label': 'ไม่ควรกิน' }, h('b', { html: '✗ ไม่ควรกิน' }), h('small', { text: 'หวาน ติดฟัน ฟันผุง่าย' }), pileB);
+    const bins = h('div', { class: 'bins' }, binG, binB);
+    const hint = h('p', { class: 'hint', text: 'ลากอาหารไปใส่ช่องที่ถูก หรือแตะช่องได้เลย' });
+    root.append(pill, card, bins, hint);
+    let i = 0, mistakes = 0, busy = false, item = null, drag = null;
+    const buddy = svg.querySelector('.buddy');
+    const setPill = () => { pill.textContent = `อาหาร ${Math.min(i + 1, list.length)} / ${list.length}`; };
+    /* sit the food on the drawn plate (scene coords 200,300), whatever the card's shape */
+    const placeItem = () => {
+      if (!item) return;
+      const m = svg.getScreenCTM(); if (!m) return;
+      const cr = card.getBoundingClientRect();
+      const px = m.a * 200 + m.e - cr.left - card.clientLeft, py = m.d * 300 + m.f - cr.top - card.clientTop;
+      const w = Math.max(84, Math.min(170, m.a * 165));
+      item.style.width = w + 'px';
+      item.style.left = px + 'px';
+      /* keep the name label clear of the explanation strip at the bottom of short (landscape) cards */
+      const H = card.clientHeight;
+      item.style.top = Math.max(w / 2 + 8, Math.min(py - w * 0.15, H - 66 - w / 2 - 14)) + 'px';
+    };
+    life.on(window, 'resize', placeItem);
+    const show = () => {
+      setPill();
+      const f = list[i];
+      item = h('div', { class: 'onplate', role: 'img', 'aria-label': f.name }, foodImg(f.id), h('b', { text: f.name }));
+      card.append(item);
+      placeItem();
+      item.animate([{ transform: 'translate(-50%,-50%) scale(.3)', opacity: 0 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 1 }], { duration: 320, easing: 'cubic-bezier(.2,1.5,.4,1)' });
+      item.addEventListener('pointerdown', startDrag);
+      if (i === 0) { bubble.set('ลากอาหารใส่ช่องที่ถูกนะ', true); life.timeout(() => bubble.hide(), 4000); }
+      else Voice.say(f.name);
+    };
+    const overBin = (x, y) => [binG, binB].find(b => { const r = b.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
+    function startDrag(e) {
+      if (busy) return;
+      e.preventDefault(); Sound.unlock();
+      const f = list[i];
+      try { item.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+      drag = { id: e.pointerId, el: h('div', { class: 'dragfood' }, h('img', { src: foodIcon(f.id), alt: '' })) };
+      document.body.append(drag.el);
+      item.style.opacity = '0.25';
+      moveDrag(e);
+    }
+    function moveDrag(e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      drag.el.style.left = e.clientX + 'px'; drag.el.style.top = e.clientY + 'px';
+      const b = overBin(e.clientX, e.clientY);
+      binG.classList.toggle('hot', b === binG); binB.classList.toggle('hot', b === binB);
+    }
+    function endDrag(e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      const b = overBin(e.clientX, e.clientY);
+      drag.el.remove(); drag = null;
+      binG.classList.remove('hot'); binB.classList.remove('hot');
+      if (item) item.style.opacity = '';
+      if (b) decide(b === binG);
+    }
+    life.on(window, 'pointermove', moveDrag); life.on(window, 'pointerup', endDrag); life.on(window, 'pointercancel', endDrag);
+    life.onKill(() => { if (drag) drag.el.remove(); });
+    const buddyMood = good => {
+      buddy.innerHTML = toothBuddySVG(good ? '' : '<g fill="#7a4a2a"><circle cx="-34" cy="18" r="9"/><circle cx="30" cy="-58" r="7"/></g>');
+      buddy.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-14px)' }, { transform: 'translateY(0)' }], { duration: 420 });
+    };
+    async function decide(goodBin) {
+      if (busy || !item) return;
+      const f = list[i];
+      bubble.hide();
+      if (goodBin === f.good) {
+        busy = true;
+        SFX.good();
+        const target = goodBin ? binG : binB;
+        const from = centerOf(item);
+        item.remove(); item = null;
+        await flyImg(foodIcon(f.id), from, centerOf(target), 0.45, 100);
+        if (!life.alive) return;
+        (goodBin ? pileG : pileB).append(foodImg(f.id));
+        target.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.07)' }, { transform: 'scale(1)' }], { duration: 300 });
+        why.className = 'why ' + (f.good ? 'good' : 'bad');
+        why.textContent = `${f.name}: ${f.why}`;
+        Voice.say(f.name + ' ' + f.why);
+        buddyMood(true);
+        const [x, y] = centerOf(target); FX.sparkle(x, y, 10);
+        i++;
+        await life.wait(1300);
+        busy = false;
+        if (i >= list.length) return finish();
+        show();
+      } else {
+        mistakes++;
+        SFX.wrong();
+        item.animate([{ transform: 'translate(-50%,-50%) rotate(0)' }, { transform: 'translate(-58%,-50%) rotate(-8deg)' }, { transform: 'translate(-42%,-50%) rotate(8deg)' }, { transform: 'translate(-50%,-50%)' }], { duration: 450 });
+        why.className = 'why ' + (f.good ? 'good' : 'bad');
+        why.textContent = f.good ? `${f.name} ควรกินนะ: ${f.why}` : `${f.name} ไม่ควรกินนะ: ${f.why}`;
+        Voice.say(why.textContent);
+        buddyMood(false);
+      }
+    }
+    binG.addEventListener('click', () => decide(true));
+    binB.addEventListener('click', () => decide(false));
+    const finish = () => {
+      setPill(); why.textContent = '';
+      const stars = mistakes <= 1 ? 3 : mistakes <= 3 ? 2 : 1;
+      bubble.set('จัดจานครบแล้ว เก่งมาก', true);
+      life.timeout(() => finishSheet('food36', {
+        stars, title: 'จัดจานฟันดีครบแล้ว!',
+        pic: `<div class="row center" style="gap:2px">${GOOD_FOODS.map(f => `<img src="${foodIcon(f.id)}" alt="${f.name}" style="width:42px;height:42px">`).join('')}</div>`,
+        text: mistakes ? `ตอบผิดไป ${mistakes} ครั้ง ลองใหม่ให้ได้ 3 ดาวนะ` : 'ไม่ผิดเลยสักครั้ง สุดยอด!',
+        facts: [['✓', 'ผักผลไม้สด ไข่ นมจืด ดีต่อฟัน'], ['✗', 'ขนมหวาน ลูกอม น้ำอัดลม ทำให้ฟันผุ'], ['2', 'แปรงฟันวันละ 2 ครั้ง ระหว่างมื้อดื่มน้ำเปล่า']]
+      }), 1100);
+    };
+    this.icons = () => FOODS.map(f => [f.id, f.name, foodIcon(f.id)]);   /* for the review sheet in the tests */
+    this.debug = () => ({ i, n: list.length, mistakes, food: list[i] ? list[i].id : null, good: list[i] ? list[i].good : null, busy });
+    show();
+  }
+};
