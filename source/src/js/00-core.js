@@ -70,6 +70,8 @@ const groupOf = id => (GAMES['03'].includes(id) ? '03' : GAMES['36'].includes(id
 /* one game per page: build.mjs writes the game id on <body data-game="...">; index.html (the list of links) has none */
 const GAME = groupOf(document.body.dataset.game || '') ? document.body.dataset.game : '';
 const GROUP = groupOf(GAME);
+/* other single pages (certificate.html): build.mjs writes <body data-page="..."> */
+const PAGE = document.body.dataset.page || '';
 function markDone(id, stars = 3) {
   const first = !state.done[id];
   state.done[id] = dateKey();   /* the day the game was last finished */
@@ -129,7 +131,13 @@ const ICON = {
   cup: '<svg viewBox="0 0 24 24"><path d="M6 6h12l-1.4 13.2a2 2 0 0 1-2 1.8H9.4a2 2 0 0 1-2-1.8z"/><path d="M6.3 9H3.8a1.8 1.8 0 0 0 0 3.6h2.9M17.7 9h2.5a1.8 1.8 0 0 1 0 3.6h-2.9"/></svg>',
   star: '<svg viewBox="0 0 24 24"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z"/></svg>',
   lock: '<svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>',
-  swap: '<svg viewBox="0 0 24 24"><path d="M4 8h14l-3.5-3.5M20 16H6l3.5 3.5"/></svg>'
+  swap: '<svg viewBox="0 0 24 24"><path d="M4 8h14l-3.5-3.5M20 16H6l3.5 3.5"/></svg>',
+  image: '<svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="M4 17.5l5-4.5 4 3.5 3-2.5 4.5 3.5"/></svg>',
+  camera: '<svg viewBox="0 0 24 24"><path d="M4 8.5h3.2L9 6h6l1.8 2.5H20v10.5H4z"/><circle cx="12" cy="13.3" r="3.4"/></svg>',
+  move: '<svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>',
+  trash: '<svg viewBox="0 0 24 24"><path d="M4.5 7h15M10 7V4.5h4V7M6.5 7l1 13h9l1-13"/></svg>',
+  save: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M4.5 16.5V20h15v-3.5"/></svg>',
+  share: '<svg viewBox="0 0 24 24"><circle cx="17.5" cy="5.5" r="2.5"/><circle cx="6.5" cy="12" r="2.5"/><circle cx="17.5" cy="18.5" r="2.5"/><path d="M8.7 10.8l6.6-4M8.7 13.2l6.6 4"/></svg>'
 };
 function btn(label, cls, onclick, icon) {
   return h('button', {
@@ -190,6 +198,19 @@ function makeLife() {
     timeout(fn, ms) { const id = setTimeout(() => { timers.delete(id); if (alive) fn(); }, ms); timers.add(id); return id; },
     clear(id) { clearTimeout(id); timers.delete(id); },
     wait(ms) { return new Promise(res => this.timeout(res, ms)); },
+    /* like timeout, but also waits until the voice guide has finished its sentence (at most 10 s),
+       so the next step never cuts the voice off */
+    afterVoice(fn, ms = 0) {
+      const t0 = performance.now(); let heard = false;
+      const tick = () => {
+        const el = performance.now() - t0, busy = Voice.busy();
+        if (busy) heard = true;
+        if (el >= 10000 || (el >= ms && !busy)) this.timeout(fn, heard && el < 10000 ? 250 : 0);
+        else this.timeout(tick, 100);
+      };
+      this.timeout(tick, Math.min(ms, 100));
+    },
+    waitVoice(ms) { return new Promise(res => this.afterVoice(res, ms)); },
     on(el, ev, fn, o) { el.addEventListener(ev, fn, o); offs.push(() => el.removeEventListener(ev, fn, o)); },
     onKill(fn) { offs.push(fn); },
     kill() { alive = false; timers.forEach(id => clearTimeout(id)); timers.clear(); offs.forEach(f => { try { f(); } catch (e) { console.error(e); } }); offs.length = 0; }
@@ -323,10 +344,11 @@ const FX = {
 const views = {};
 const viewEl = $('#view'), fader = $('#fader');
 let current = null, currentName = '', switching = false, L = makeLife(), queued = null;
-function homeView() { return GAME ? 'cover' : 'hub'; }
+function homeView() { return PAGE === 'cert' ? 'cert' : GAME ? 'cover' : 'hub'; }
 /* a game page shows its own game only; the list page shows the list and the parent guide */
 function resolveView(name) {
   if (name === 'home' || !views[name]) return homeView();
+  if (PAGE) return homeView();
   if (GAME) return (groupOf(name) && name !== GAME) || name === 'hub' ? homeView() : name;
   return name === 'guide' ? name : homeView();
 }

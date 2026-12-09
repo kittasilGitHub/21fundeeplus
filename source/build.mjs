@@ -89,7 +89,9 @@ function ldModule() {
   ].join('\n');
 }
 
-const srcOf = name => (name === 'ld' ? ldModule() : rd(`src/js/${name}.js`));
+/* ข้อความ '__IMG:ชื่อไฟล์__' ในโค้ด จะถูกแทนด้วยไฟล์ PNG จาก src/img แบบฝังในหน้า */
+const imgData = f => 'data:image/png;base64,' + fs.readFileSync(path.join(root, 'src/img', f)).toString('base64');
+const srcOf = name => (name === 'ld' ? ldModule() : rd(`src/js/${name}.js`).replace(/__IMG:([\w.-]+)__/g, (_, f) => imgData(f)));
 const orderKey = name => (name === 'ld' ? '64-ld' : name);
 function bundle(extra) {
   const names = [...new Set([...LIB, ...extra])].sort((a, b) => (orderKey(a) < orderKey(b) ? -1 : 1));
@@ -102,7 +104,7 @@ const favicon = fs.existsSync(iconPath('icon-64.png'))
   ? 'data:image/png;base64,' + fs.readFileSync(iconPath('icon-64.png')).toString('base64')
   : 'icons/icon-192.png';
 
-function html({ title, desc, game, js, hub }) {
+function html({ title, desc, game, js, hub, page = '' }) {
   return `<!DOCTYPE html>
 <html lang="th">
 <head>
@@ -123,7 +125,7 @@ ${fonts}
 ${css}
 </style>
 </head>
-<body data-game="${game}" data-group="${game ? game.slice(-2) : ''}" data-view="${game ? 'cover' : 'hub'}">
+<body data-game="${game}" data-page="${page}" data-group="${game ? game.slice(-2) : ''}" data-view="${game ? 'cover' : page || 'hub'}">
 ${body}
 <script>
 (function () {
@@ -154,6 +156,10 @@ const hubDesc = 'เกมฝึกดูแลฟันสำหรับเด
 const hubOut = html({ title: BRAND, desc: hubDesc, game: '', js: bundle([]).js, hub: true });
 fs.writeFileSync(path.join(dist, 'index.html'), hubOut);
 report.push(`${'index.html'.padEnd(16)} หน้ารวมลิงก์ทั้ง 8 เกม  ${(Buffer.byteLength(hubOut) / 1024).toFixed(0)} KB`);
+/* certificate.html: the grown-up adds the child's photo and name to a certificate picture (nothing is saved or sent) */
+const certOut = html({ title: `เกียรติบัตรแห่งความภูมิใจ – ${BRAND}`, desc: `${BRAND}: ทำเกียรติบัตรใส่รูปและชื่อของลูก`, game: '', page: 'cert', js: bundle(['80-cert']).js });
+fs.writeFileSync(path.join(dist, 'certificate.html'), certOut);
+report.push(`${'certificate.html'.padEnd(16)} ทำเกียรติบัตร  ${(Buffer.byteLength(certOut) / 1024).toFixed(0)} KB`);
 
 // icons: pre-rendered PNGs live in source/icons (tools/make_icons.py regenerates them)
 for (const f of ['icon-192.png', 'icon-512.png', 'maskable-512.png', 'apple-touch-icon.png']) {
@@ -185,7 +191,7 @@ const manifest = {
 fs.writeFileSync(path.join(dist, 'manifest.webmanifest'), JSON.stringify(manifest, null, 2));
 
 const version = 'v' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
-const assets = ['./', './index.html', ...PAGES.map(p => './' + p.file), './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png', './icons/apple-touch-icon.png'];
+const assets = ['./', './index.html', ...PAGES.map(p => './' + p.file), './certificate.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png', './icons/apple-touch-icon.png'];
 const sw = `// Offline cache for ${BRAND} (${version})
 const CACHE = 'fundee-plus-${version}';
 const ASSETS = ${JSON.stringify(assets)};

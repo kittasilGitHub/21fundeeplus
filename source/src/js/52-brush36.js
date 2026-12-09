@@ -135,7 +135,7 @@ views.brush36 = {
         say(level === 2 ? 'ด้านนอกสะอาดแล้ว เก่งมาก' : 'ด้านในสะอาดแล้ว เยี่ยมเลย');
         const nxt = level === 2 ? 2 : 3;
         level = -2;   /* pause input */
-        life.timeout(() => startLevel(nxt), 1500);
+        life.afterVoice(() => startLevel(nxt), 1500);
       } else if (Math.random() < 0.5) say(pick(['สะอาดแล้ว', 'เก่งมาก ต่อไปเลย', 'ส่วนนี้สะอาดเอี่ยม']), 2.2);
     }
     function archDone(G) {
@@ -147,11 +147,11 @@ views.brush36 = {
         if (archKey === 'L') {
           say('ฟันกรามล่างสะอาดแล้ว ต่อไปฟันกรามบน');
           level = -2;
-          life.timeout(() => { archKey = 'U'; level = 4; }, 1300);
+          life.afterVoice(() => { archKey = 'U'; level = 4; }, 1300);
         } else {
           say('ด้านบดเคี้ยวสะอาดแล้ว');
           level = -2;
-          life.timeout(() => startLevel(4), 1400);
+          life.afterVoice(() => startLevel(4), 1400);
         }
       }
     }
@@ -186,7 +186,7 @@ views.brush36 = {
         lv.set(5); mood = 'happy'; badge.mood('happy');
         say('ฟันสะอาดทั้งปากแล้ว');
         const stars = clamp(3 - (paste.retries ? 1 : 0) - (wrongSweeps >= 3 ? 1 : 0), 1, 3);
-        life.timeout(() => finishSheet('brush36', {
+        life.afterVoice(() => finishSheet('brush36', {
           stars, pic: PIC.brush36(), title: 'แปรงครบ 5 ด่านแล้ว!',
           text: `ช่วยน้อง${P.name} แปรงครบทุกด้านและครบ 2 นาที`,
           facts: [['10', 'ถูสั้นๆ ซ้าย-ขวา แล้วปัดจากเหงือกไปปลายฟัน'], ['3', 'แปรงครบด้านนอก ด้านใน ด้านบดเคี้ยว และลิ้น'], ['2', 'นาที วันละ 2 ครั้ง เช้าและก่อนนอน']]

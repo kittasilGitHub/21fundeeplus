@@ -240,16 +240,74 @@ document.addEventListener('visibilitychange', () => {
   else Sound.ac.resume().catch(() => { });
 });
 
-/* Thai voice through the browser's own speech engine; silent if the device has no Thai voice */
+/* Thai voice through the browser's own speech engine; silent if the device has no Thai voice.
+   Picks the most natural voice the device has, then sets a cute, gentle tone for that kind of voice. */
+/* Edge lists its Thai voices with Thai names (เปรมวดี = female, นิวัฒน์ = male), so match both spellings */
+const VOICE_FEMALE = /premwadee|เปรมวดี|achara|อัจฉรา|kanya|กัญญา|narisa|นริศา|female|ผู้หญิง/i;
+const VOICE_MALE = /pattara|ภัทร|niwat|นิวัฒน์|\bmale\b|ผู้ชาย/i;
+const VOICE_NATURAL = /natural|neural|online|premium|enhanced|siri/i;
+function voiceScore(v) {
+  const n = v.name || '';
+  let s = 0;
+  if (VOICE_NATURAL.test(n)) s += 40;           // Edge "Online (Natural)", iOS enhanced/premium
+  if (VOICE_FEMALE.test(n)) s += 20;
+  if (/google/i.test(n)) s += 15;               // Chrome / Android Thai voice (female)
+  if (VOICE_MALE.test(n) && !VOICE_FEMALE.test(n)) s -= 30;
+  if (v.localService === false) s += 3;
+  return s;
+}
+/* rate / pitch per kind of voice: a little higher (cute) and a touch slower than normal (warm),
+   but not so far that it stops sounding like a real person; a male voice needs a bigger lift to sound young */
+function voiceTone(v) {
+  const n = (v && v.name) || '';
+  if (VOICE_MALE.test(n) && !VOICE_FEMALE.test(n)) return { rate: 0.95, pitch: 1.5 };
+  if (VOICE_NATURAL.test(n)) return { rate: 0.9, pitch: 1.32 };    // e.g. Edge เปรมวดี: a bright, friendly woman's voice at normal pace
+  return { rate: 0.97, pitch: 1.3 };
+}
+/* spoken only (the words on screen stay as written): soft endings that a warm grown-up uses with a small child */
+const VOICE_WARM = [
+  [/เก่งมาก$/, 'เก่งมากเลยจ้า'],
+  [/แล้ว$/, 'แล้วจ้า'],
+  [/(ต่อไป|ไปซอกต่อไป)$/, '$1กันเลยจ้า'],
+  [/^สวัสดี$/, 'สวัสดีจ้า']
+];
+function voiceWarm(sentence) {
+  const s = sentence.trim();
+  if (s.length < 4 || /(จ้ะ|จ้า|จ๊ะ|ค่ะ|คะ)$/.test(s)) return s;
+  for (const [re, to] of VOICE_WARM) if (re.test(s)) return s.replace(re, to);
+  return s;
+}
+/* the whole line becomes ONE utterance, so the engine adds no long silences between bits.
+   Spaces are kept only at real phrase breaks (where the voice takes a short, natural breath);
+   very short bits such as "นะ" or "เบาๆ" are joined to the word before them */
+function voiceText(text) {
+  const t = String(text)
+    .replace(/0–3/g, 'ศูนย์ถึงสาม').replace(/3–6/g, 'สามถึงหก')
+    .replace(/(\S)-(\S)/g, '$1$2').replace(/–/g, ' ');
+  const phrases = [];
+  t.split(/[!?.\n]+/).forEach(sentence => {
+    let cur = '';
+    voiceWarm(sentence).split(/\s+/).filter(Boolean).forEach(w => {
+      if (!cur) cur = w;
+      else if (/\d$/.test(cur) || /^\d/.test(w)) cur += ' ' + w;          // "ครบ 2 นาที": numbers keep their space
+      else if (w.length < 6 || cur.length < 6) cur += w;                    // glue short bits, no pause
+      else { phrases.push(cur); cur = w; }
+    });
+    if (cur) phrases.push(cur);
+  });
+  return phrases.join(' ');
+}
 const Voice = {
-  voice: null, primed: false,
+  voice: null, tone: { rate: 0.96, pitch: 1.22 }, primed: false, run: 0,
   init() {
     if (!('speechSynthesis' in window)) return;
     const pickV = () => {
       try {
         const vs = speechSynthesis.getVoices() || [];
         const th = vs.filter(v => /^th(-|_|$)/i.test(v.lang || ''));
-        this.voice = th.find(v => /premwadee|kanya|narisa|female|achara|pattara/i.test(v.name)) || th[0] || null;
+        th.sort((a, b) => voiceScore(b) - voiceScore(a));
+        this.voice = th[0] || null;
+        this.tone = voiceTone(this.voice);
       } catch (e) { this.voice = null; }
     };
     pickV();
@@ -261,14 +319,22 @@ const Voice = {
     this.primed = true;
     try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) { /* ignore */ }
   },
+  /* true while the guide is still talking (or has phrases queued) */
+  busy() {
+    try { return !!(state.voice && this.voice && (speechSynthesis.speaking || speechSynthesis.pending)); } catch (e) { return false; }
+  },
   say(text, opts = {}) {
     if (!state.voice || !this.voice || !text) return false;
     try {
       speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(String(text).replace(/[!–]/g, ' ').replace(/0–3/g, 'ศูนย์ถึงสาม').replace(/3–6/g, 'สามถึงหก'));
-      u.voice = this.voice; u.lang = this.voice.lang; u.rate = opts.rate || 0.92; u.pitch = opts.pitch || 1.2; u.volume = 1;
+      const line = voiceText(text);
+      if (!line) return false;
+      const run = ++this.run;
+      const u = new SpeechSynthesisUtterance(line);
+      u.voice = this.voice; u.lang = this.voice.lang; u.volume = 1;
+      u.rate = opts.rate || this.tone.rate; u.pitch = opts.pitch || this.tone.pitch;
       u.onstart = () => Sound.duck(true);
-      u.onend = u.onerror = () => { Sound.duck(false); if (opts.onend) opts.onend(); };
+      u.onend = u.onerror = () => { if (run !== this.run) return; Sound.duck(false); if (opts.onend) opts.onend(); };
       speechSynthesis.speak(u);
       return true;
     } catch (e) { return false; }

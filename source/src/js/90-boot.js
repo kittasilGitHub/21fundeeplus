@@ -73,7 +73,7 @@ function start() {
   /* a game page always opens on its cover (the tap on "เริ่มเล่น" also lets the browser play sound and voice) */
   const r = location.hash.slice(1);
   const first = GAME ? (['guide', 'setup'].includes(r) ? r : 'cover') : (r === 'guide' ? 'guide' : 'hub');
-  go(first);
+  go(PAGE ? homeView() : first);
   requestAnimationFrame(frame);
 }
 

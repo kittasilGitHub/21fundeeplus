@@ -124,7 +124,7 @@ class PasteStep {
   }
   ok(msg) {
     this.state = 'ok'; SFX.sparkle(); this.onSay(msg);
-    setTimeout(() => this.onOk(), 1200);
+    L.afterVoice(() => this.onOk(), 1200);   // let the voice finish "พอดีเลย" before the next step
   }
   tooMuch(msg) {
     this.retries++; this.state = 'wipe'; this.wipe = 1; SFX.wipe(); this.onSay(msg);

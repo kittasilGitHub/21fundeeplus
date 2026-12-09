@@ -1,28 +1,38 @@
-/* ================= 0–3: แปรงฟันกับปุยฝ้าย (5 ด่าน, ครบ 2 นาที, ถูสั้นๆ ซ้าย-ขวา, คายฟอง ไม่บ้วนน้ำ) ================= */
+/* ================= 0–3: แปรงฟันกับปุยฝ้าย (5 ด่าน, ถูสั้นๆ ซ้าย-ขวาจนคราบหมด ไม่จับเวลา, ใช้ผ้าชุบน้ำเช็ดฟอง ไม่บ้วนน้ำ) ================= */
+/* a small wet cloth (light blue, folded, with water drops) */
+function drawCloth(c, x, y, s = 1, rot = 0) {
+  c.save(); c.translate(x, y); c.rotate(rot); c.scale(s, s);
+  c.beginPath(); c.moveTo(-70, -46); c.quadraticCurveTo(0, -60, 70, -46); c.quadraticCurveTo(80, 0, 70, 46); c.quadraticCurveTo(0, 58, -70, 46); c.quadraticCurveTo(-80, 0, -70, -46); c.closePath();
+  fillInk(c, '#9fd8ff', 6);
+  c.strokeStyle = 'rgba(255,255,255,.75)'; c.lineWidth = 6; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(-50, -18); c.quadraticCurveTo(0, -26, 50, -18); c.moveTo(-50, 14); c.quadraticCurveTo(0, 6, 50, 14); c.stroke();
+  c.fillStyle = '#5bb6f5';
+  [[-30, 62, 7], [6, 72, 9], [40, 60, 6]].forEach(([dx, dy, r]) => { c.beginPath(); c.moveTo(dx, dy - r * 1.6); c.quadraticCurveTo(dx + r, dy, dx, dy + r); c.quadraticCurveTo(dx - r, dy, dx, dy - r * 1.6); c.fill(); });
+  c.restore();
+}
 views.brush03 = {
   title: 'แปรงฟันกับปุยฝ้าย', group: '03', child: true, music: 'brush',
   enter(root) {
     root.className = 'scene-view';
     const life = L, self = this;
-    const LEVELS = ['ยาสีฟัน', 'ฟันหน้าบน', 'ฟันหน้าล่าง', 'ฟันกราม', 'คายฟอง'];
+    const LEVELS = ['ยาสีฟัน', 'ฟันหน้าบน', 'ฟันหน้าล่าง', 'ฟันกราม', 'เช็ดฟอง'];
     const lv = makeLevels(5, LEVELS);
     const card = h('div', { class: 'scene-card stage-card' });
     const bubble = makeBubble(card);
     const task = taskBox();
-    const clock = clockBar(120);
     const act = h('button', { class: 'btn big-act', type: 'button' });
     const hint = h('p', { class: 'hint' });
-    root.append(lv.el, card, task.el, clock.el, act, hint);
+    root.append(lv.el, card, task.el, act, hint);
 
     const M = buildMouth();
     const P = { lip: '#e98a76', skin: '#f0a64e' };
     const IN_ZONE = [null, T => T.arch === 'U' && T.idx <= 2, T => T.arch === 'L' && T.idx <= 2, T => T.idx >= 3];
     const ZONE_SAY = [null, 'แปรงฟันหน้าบน ถูไปมาสั้นๆ ซ้าย ขวา', 'ต่อไปฟันหน้าล่าง ถูไปมาสั้นๆ', 'ฟันกรามข้างในสุด แปรงให้ทั่วนะ'];
-    const ZT = 40, NEED = 3.2;   /* 3 zones x 40 s = 2 minutes; each tooth needs a little brushing */
+    const NEED = 3.2;   /* each tooth needs a little brushing; a zone is done when all its teeth are clean (no timer) */
     const plq = M.teeth.map(T => makePlaque(T));
     const clean = M.teeth.map(() => 0);
     let level = -1, zoneT = [0, 0, 0, 0], total = 0, zoneDone = false, foam = [], germs = [], lastTip = null, moving = 0, sideways = 1, idle = 0, mood = 'calm';
-    let hintT = 0, sayT = 0, spawnT = 0, spits = 0, finished = false, bubbleT = 0;
+    let hintT = 0, sayT = 0, wipes = 0, wipeT = 0, finished = false, bubbleT = 0;
     const say = (t, sec = 3.5) => { bubble.set(t, true); bubbleT = sec; };
     const paste = new PasteStep('smear', () => { if (life.alive) startLevel(1); }, t => say(t));
 
@@ -33,13 +43,13 @@ views.brush03 = {
     });
     life.onKill(() => { stage.destroy(); Sound.stopLoops(); });
 
-    /* hold the action button to squeeze (level 0) / tap to spit (level 4) */
+    /* hold the action button to squeeze (level 0) / tap to wipe the foam with a wet cloth (level 4) */
     const actDown = e => { if (level !== 0) return; e.preventDefault(); Sound.unlock(); paste.press(); act.classList.add('held'); try { act.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ } };
     const actUp = () => { if (level !== 0) return; paste.release(); act.classList.remove('held'); };
     life.on(act, 'pointerdown', actDown); life.on(act, 'pointerup', actUp); life.on(act, 'pointercancel', actUp); life.on(act, 'lostpointercapture', actUp);
     life.on(act, 'keydown', e => { if (level === 0 && (e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); paste.press(); } });
     life.on(act, 'keyup', e => { if (level === 0 && (e.key === ' ' || e.key === 'Enter')) actUp(); });
-    life.on(act, 'click', () => { if (level === 4) doSpit(); });
+    life.on(act, 'click', () => { if (level === 4) doWipe(); });
 
     const zoneTeeth = z => M.teeth.filter(IN_ZONE[z]);
     function startLevel(n) {
@@ -52,15 +62,19 @@ views.brush03 = {
       } else if (n <= 3) {
         task.set(zoneIcon(n), `ด่าน ${n + 1}: ${LEVELS[n]}`, 'ปัดนิ้วไปมาสั้นๆ ซ้าย-ขวา บนฟันที่มีคราบ');
         act.style.display = 'none';
-        hint.textContent = 'นาฬิกาเดินเฉพาะตอนแปรง แปรงครบ 3 ส่วนได้ 2 นาทีพอดี';
+        hint.textContent = 'แปรงฟันที่มีคราบสีเหลืองให้สะอาด ครบ 3 ส่วน';
         say(ZONE_SAY[n]);
         germs = shuffle(zoneTeeth(n)).slice(0, 2).map(T => { const [x, y] = T.L2W(0, T.h * 0.56); const g = makeGerm(x, y, 21); g.tooth = T.id; return g; });
       } else {
-        task.set(zoneIcon(5), 'ด่าน 5: คายฟองออก', 'ไม่ต้องบ้วนน้ำ ฟลูออไรด์จะได้อยู่บนฟันนานๆ');
-        act.style.display = ''; act.innerHTML = '<span>คายฟอง</span>'; act.className = 'btn mint big-act';
-        hint.textContent = 'ถ้าลูกยังคายไม่เป็น ผู้ปกครองเช็ดฟองออกด้วยผ้าสะอาด ไม่ต้องบ้วนน้ำตาม';
-        say('เก่งมาก คายฟองออกนะ ไม่ต้องบ้วนน้ำ');
+        task.set(zoneIcon(5), 'ด่าน 5: ใช้ผ้าชุบน้ำเช็ดฟองออก', 'ไม่ต้องบ้วนน้ำ ฟลูออไรด์จะได้อยู่บนฟันนานๆ');
+        act.style.display = ''; act.innerHTML = '<span>เช็ดฟอง</span>'; act.className = 'btn mint big-act';
+        hint.textContent = 'ผู้ปกครองใช้ผ้าสะอาดชุบน้ำบิดหมาดๆ เช็ดฟองออกจากฟันและในปากลูก ไม่ต้องบ้วนน้ำตาม';
+        say('เก่งมาก ใช้ผ้าชุบน้ำเช็ดฟองออกนะ');
         if (foam.length < 40) foamAdd(foam, M.opening, M.cx, M.cy, 50, 260);
+        /* foam on every lower tooth too, so there is something to wipe top and bottom (added past foamAdd's cap) */
+        M.teeth.filter(T => T.arch === 'L').forEach(T => {
+          for (let i = 0; i < 7; i++) foam.push({ x: T.cx + rand(-T.w * 0.5, T.w * 0.5), y: T.cy + rand(-T.h * 0.45, T.h * 0.2), r: rand(6, 12), p: rand(0, 6) });
+        });
       }
     }
     function finishZone() {
@@ -69,28 +83,31 @@ views.brush03 = {
       germs.forEach(g => popGerm(stage, g));
       SFX.level();
       say(pick(['สะอาดเอี่ยมเลย', 'เก่งมาก ฟันขาวแล้ว', 'เย้ สะอาดแล้ว']));
-      life.timeout(() => startLevel(level + 1), 1500);
+      life.afterVoice(() => startLevel(level + 1), 1500);
     }
-    function doSpit() {
-      if (level !== 4 || finished) return;
-      Sound.unlock(); spits++; SFX.spit();
-      const n = spits >= 2 ? foam.length : Math.ceil(foam.length * 0.6);
-      foam.splice(0, n).forEach(b => { const [x, y] = stage.toClient(b.x, b.y); FX.add({ type: 'bubble', x, y, vx: rand(-120, 120), vy: rand(160, 420), g: 900, life: rand(0.6, 1), size: b.r * stage.s * 1.4 }); });
+    function doWipe() {
+      if (level !== 4 || finished || wipeT > 0) return;
+      Sound.unlock(); wipes++; SFX.wipe(); wipeT = 1;
+      /* the cloth sweeps from left to right; foam on that side goes first, the second wipe takes the rest */
+      foam.sort((a, b) => a.x - b.x);
+      const n = wipes >= 2 ? foam.length : Math.ceil(foam.length * 0.6);
+      foam.splice(0, n).forEach((b, i) => life.timeout(() => { const [x, y] = stage.toClient(b.x, b.y); FX.sparkle(x, y, 1, ['#ffffff', '#bff5ff'], 90); }, 60 + i * 8));
       mood = 'happy';
-      if (spits >= 2) {
+      if (wipes >= 2) {
         finished = true; act.disabled = true;
         lv.set(5);
         say('ฟันสะอาดแล้ว ขอบคุณนะ');
-        life.timeout(() => finishSheet('brush03', {
+        life.afterVoice(() => finishSheet('brush03', {
           pic: PIC.brush03(), title: 'ฟันปุยฝ้ายสะอาดเอี่ยม!',
-          text: 'แปรงครบ 2 นาทีแล้ว ต่อไปพาลูกไปแปรงฟันจริงกันนะ',
-          facts: [['2', 'ครั้งต่อวัน เช้าและก่อนนอน'], ['2', 'นาที ถูสั้นๆ ซ้าย-ขวาให้ทั่ว'], ['1', 'แตะยาสีฟันแค่พอเปียก คายฟอง ไม่บ้วนน้ำ']]
+          text: 'แปรงสะอาดครบทุกซี่แล้ว ต่อไปพาลูกไปแปรงฟันจริงกันนะ',
+          facts: [['2', 'ครั้งต่อวัน เช้าและก่อนนอน'], ['2', 'นาที ถูสั้นๆ ซ้าย-ขวาให้ทั่ว'], ['1', 'แตะยาสีฟันแค่พอเปียก เช็ดฟองออก ไม่บ้วนน้ำ']]
         }), 1400);
-      } else say('อีกครั้งนะ');
+      } else say('เช็ดอีกครั้งนะ');
     }
 
     this._u = dt => {
       if (bubbleT > 0 && (bubbleT -= dt) <= 0 && level <= 3 && (level >= 1 || bubble.el.classList.contains('low'))) bubble.hide();
+      if (wipeT > 0) wipeT = Math.max(0, wipeT - dt * 1.8);
       if (level === 0) paste.update(dt);
       else if (level >= 1 && level <= 3 && !zoneDone) {
         const Pp = stage.p;
@@ -101,7 +118,14 @@ views.brush03 = {
             if (d > 0.8) {
               moving = 0.18; idle = 0;
               sideways = Math.abs(dx) >= Math.abs(dy) * 0.7 ? Math.min(1, sideways + dt * 3) : Math.max(0, sideways - dt * 2.5);
-              if (Math.random() < 0.5) foamAdd(foam, M.opening, tip[0], tip[1], 1);
+              /* foam where the brush is. foamAdd stops at 210 bubbles, which the upper teeth (step 2) already fill,
+                 so this game allows more, and the lower teeth (step 3) get foam too while the upper keep theirs */
+              if (Math.random() < (level === 2 ? 0.8 : 0.5) && foam.length < 600) {
+                for (let i = 0, n = level === 2 ? 2 : 1; i < n; i++) {
+                  const fx = tip[0] + rand(-38, 38), fy = tip[1] + rand(-14, 14);
+                  if (HIT.isPointInPath(M.opening, fx, fy)) foam.push({ x: fx, y: fy, r: rand(5, 12), p: rand(0, 6) });
+                }
+              }
             }
           }
           lastTip = tip;
@@ -123,14 +147,7 @@ views.brush03 = {
         /* germs leave when their tooth gets clean */
         for (const g of germs) { g.born = Math.min(1, (g.born || 0) + dt * 3); if (g.alive && clean[g.tooth] >= NEED * 0.7) popGerm(stage, g); }
         const zt = zoneTeeth(level), allClean = zt.every(T => clean[T.id] >= NEED * 0.8);
-        /* clean early: a germ sneaks back so there is still something to brush until the time is up */
-        if (allClean && zoneT[level] < ZT && germs.filter(g => g.alive).length === 0 && (spawnT -= dt) <= 0) {
-          spawnT = 4;
-          const T = pick(zt), [x, y] = T.L2W(0, T.h * 0.56), g = makeGerm(x, y, 18); g.tooth = T.id; clean[T.id] = NEED * 0.3; g.born = 0; germs.push(g);
-          if (Math.random() < 0.5) say(pick(['แบคทีเรียแอบมา แปรงต่ออีกนิด', 'ยังไม่ครบเวลา แปรงต่อนะ']), 2.6);
-        }
-        if (zoneT[level] >= ZT && allClean) finishZone();
-        clock.set(total);
+        if (allClean) finishZone();
       }
       render();
     };
@@ -153,13 +170,20 @@ views.brush03 = {
         }
       });
       if (level === 4) {
-        const bx = M.cx, by = Math.min(vis.y1 - 70, M.cy + M.ory + 120);
-        c.save(); c.beginPath(); c.ellipse(bx, by, 150, 46, 0, 0, Math.PI); c.closePath(); fillInk(c, '#c6ecff', 6); c.beginPath(); c.ellipse(bx, by, 150, 30, 0, 0, Math.PI * 2); fillInk(c, '#eef9ff', 6); c.restore();
+        /* the wet cloth: waits beside the mouth, sweeps across it on each wipe */
+        if (wipeT > 0) {
+          const k = 1 - wipeT, x = lerp(Math.max(vis.x0 + 60, M.cx - M.orx), Math.min(vis.x1 - 60, M.cx + M.orx), k), y = M.cy + Math.sin(k * Math.PI * 3) * 18;
+          drawCloth(c, x, y, 1.05, -0.15 + k * 0.3);
+        } else if (!finished) {
+          /* resting spot: upper right, above the mouth (the speech bubble covers the bottom), kept inside what the screen shows */
+          const rx = Math.min(vis.x1 - 90, M.cx + M.orx * 0.7), ry = Math.max(vis.y0 + 75, M.cy - M.ory - 10);
+          drawCloth(c, rx, ry + Math.sin(time * 2) * 6, 0.9, 0.2);
+        }
       }
       /* the toothbrush */
       if (level >= 1 && level <= 3) {
-        if (stage.p.down) { const [tx, ty] = stage.tip(); drawToothbrush(c, tx + Math.sin(time * 40) * 2, ty, 1, BR_ANG, { smear: 1 - Math.min(1, total / 60) }); }
-        else drawToothbrush(c, M.cx + M.orx - 40, M.cy + M.ory + 70 + Math.sin(time * 2) * 6, 0.9, -0.5, { smear: 1 - Math.min(1, total / 60) });
+        if (stage.p.down) { const [tx, ty] = stage.tip(); drawToothbrush(c, tx + Math.sin(time * 40) * 2, ty, 1, BR_ANG, { smear: 1 - Math.min(1, total / 20) }); }
+        else drawToothbrush(c, M.cx + M.orx - 40, M.cy + M.ory + 70 + Math.sin(time * 2) * 6, 0.9, -0.5, { smear: 1 - Math.min(1, total / 20) });
         if (!zoneDone && !stage.p.down && idle > 2.2) {
           const zt = M.teeth.filter(T => IN_ZONE[level](T) && clean[T.id] < NEED * 0.8);
           const T = zt[0] || M.teeth.find(IN_ZONE[level]);

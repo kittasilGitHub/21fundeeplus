@@ -158,14 +158,14 @@ views.floss36 = {
       act.disabled = false;
       $$('i', gapsEl)[gi].classList.add('ok');
       SFX.sparkle();
-      if (gi + 1 < GAPS.length) { say('ซอกนี้สะอาดแล้ว ไปซอกต่อไป'); await life.wait(1100); startGap(gi + 1); }
+      if (gi + 1 < GAPS.length) { say('ซอกนี้สะอาดแล้ว ไปซอกต่อไป'); await life.waitVoice(1100); startGap(gi + 1); }
       else finish();
     });
     function finish() {
       finished = true; lv.set(4); act.style.display = 'none'; mood = 'happy';
       say('ซอกฟันสะอาดครบทุกซอกแล้ว');
       const stars = snaps === 0 ? 3 : snaps <= 2 ? 2 : 1;
-      life.timeout(() => finishSheet('floss36', {
+      life.afterVoice(() => finishSheet('floss36', {
         stars, pic: PIC.floss36(), title: 'ซอกฟันสะอาดแล้ว!',
         text: snaps ? `กดไหมลงตรงๆ ไป ${snaps} ครั้ง ครั้งหน้าค่อยๆ เลื่อยนะ` : 'เลื่อยเบาๆ ไม่บาดเหงือกเลย เก่งมาก',
         facts: [['1', 'เลื่อยไหมผ่านจุดที่ฟันชิดกันเบาๆ'], ['C', 'โอบเส้นไหมรอบฟัน แล้วถูขึ้น-ลง 2–3 ครั้ง'], ['1', 'ใช้ไหมขัดฟันวันละครั้ง ผู้ปกครองช่วยทำให้']]
