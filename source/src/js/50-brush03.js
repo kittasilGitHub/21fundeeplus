@@ -1,4 +1,19 @@
 /* ================= 0–3: แปรงฟันกับปุยฝ้าย (5 ด่าน, ถูสั้นๆ ซ้าย-ขวาจนคราบหมด ไม่จับเวลา, ใช้ผ้าชุบน้ำเช็ดฟอง ไม่บ้วนน้ำ) ================= */
+/* recorded narration for this game (cut from แปรงฟัน_0-3_ปี.mp4; files in src/voice/brush03).
+   Each key must match the text the game says exactly; lines without a clip use the device voice. */
+Voice.addClips({
+  'แตะยาสีฟันนิดเดียว แค่พอเปียกนะ': '__MP3:brush03/c01.mp3__',
+  'แตะพอเปียก พอดีเลย': '__MP3:brush03/c02.mp3__',
+  'แปรงฟันหน้าบน ถูไปมาสั้นๆ ซ้าย ขวา': '__MP3:brush03/c03.mp3__',
+  'สะอาดเอี่ยมเลย': '__MP3:brush03/c04.mp3__',
+  'ต่อไปฟันหน้าล่าง ถูไปมาสั้นๆ': '__MP3:brush03/c05.mp3__',
+  'แปรงตรงฟันที่มีคราบสีเหลืองนะ': '__MP3:brush03/c06.mp3__',
+  'ฟันกรามข้างในสุด แปรงให้ทั่วนะ': '__MP3:brush03/c07.mp3__',
+  'เย้ สะอาดแล้ว': '__MP3:brush03/c08.mp3__',
+  'เก่งมาก ใช้ผ้าชุบน้ำเช็ดฟองออกนะ': '__MP3:brush03/c09.mp3__',
+  'เช็ดอีกครั้งนะ': '__MP3:brush03/c10.mp3__',
+  'ฟันสะอาดแล้ว ขอบคุณนะ': '__MP3:brush03/c11.mp3__'
+});
 /* a small wet cloth (light blue, folded, with water drops) */
 function drawCloth(c, x, y, s = 1, rot = 0) {
   c.save(); c.translate(x, y); c.rotate(rot); c.scale(s, s);
@@ -82,7 +97,7 @@ views.brush03 = {
       zoneTeeth(level).forEach((T, i) => { clean[T.id] = 99; life.timeout(() => { const [x, y] = stage.toClient(T.cx, T.cy); FX.sparkle(x, y, 5, ['#ffffff', '#bff5ff', '#ffcf4a'], 160); }, i * 50); });
       germs.forEach(g => popGerm(stage, g));
       SFX.level();
-      say(pick(['สะอาดเอี่ยมเลย', 'เก่งมาก ฟันขาวแล้ว', 'เย้ สะอาดแล้ว']));
+      say(pick(['สะอาดเอี่ยมเลย', 'เย้ สะอาดแล้ว']));   // both have recorded clips
       life.afterVoice(() => startLevel(level + 1), 1500);
     }
     function doWipe() {

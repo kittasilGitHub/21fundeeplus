@@ -91,7 +91,11 @@ function ldModule() {
 
 /* ข้อความ '__IMG:ชื่อไฟล์__' ในโค้ด จะถูกแทนด้วยไฟล์ PNG จาก src/img แบบฝังในหน้า */
 const imgData = f => 'data:image/png;base64,' + fs.readFileSync(path.join(root, 'src/img', f)).toString('base64');
-const srcOf = name => (name === 'ld' ? ldModule() : rd(`src/js/${name}.js`).replace(/__IMG:([\w.-]+)__/g, (_, f) => imgData(f)));
+/* ข้อความ '__MP3:โฟลเดอร์/ไฟล์__' จะถูกแทนด้วยไฟล์เสียงจาก src/voice แบบฝังในหน้า */
+const mp3Data = f => 'data:audio/mpeg;base64,' + fs.readFileSync(path.join(root, 'src/voice', f)).toString('base64');
+const srcOf = name => (name === 'ld' ? ldModule() : rd(`src/js/${name}.js`)
+  .replace(/__IMG:([\w.-]+)__/g, (_, f) => imgData(f))
+  .replace(/__MP3:([\w./-]+)__/g, (_, f) => mp3Data(f)));
 const orderKey = name => (name === 'ld' ? '64-ld' : name);
 function bundle(extra) {
   const names = [...new Set([...LIB, ...extra])].sort((a, b) => (orderKey(a) < orderKey(b) ? -1 : 1));

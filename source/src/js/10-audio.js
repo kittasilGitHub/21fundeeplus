@@ -13,6 +13,7 @@ const Sound = {
         const len = Math.floor(ac.sampleRate * 1.5), buf = ac.createBuffer(1, len, ac.sampleRate), d = buf.getChannelData(0);
         for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
         this.noiseBuf = buf;
+        Voice.warm();
       } catch (e) { this.ac = null; return; }
     }
     if (this.ac.state === 'suspended') this.ac.resume().catch(() => { });
@@ -261,7 +262,7 @@ function voiceScore(v) {
 function voiceTone(v) {
   const n = (v && v.name) || '';
   if (VOICE_MALE.test(n) && !VOICE_FEMALE.test(n)) return { rate: 0.95, pitch: 1.5 };
-  if (VOICE_NATURAL.test(n)) return { rate: 0.9, pitch: 1.32 };    // e.g. Edge เปรมวดี: a bright, friendly woman's voice at normal pace
+  if (VOICE_NATURAL.test(n)) return { rate: 1.0, pitch: 1.0 };   /* matched to the reference narration (แปรงฟัน_0-3_ปี.mp4): a warm woman's voice around 190 Hz, normal pace */    // e.g. Edge เปรมวดี: a bright, friendly woman's voice at normal pace
   return { rate: 0.97, pitch: 1.3 };
 }
 /* spoken only (the words on screen stay as written): soft endings that a warm grown-up uses with a small child */
@@ -313,23 +314,68 @@ const Voice = {
     pickV();
     try { speechSynthesis.addEventListener('voiceschanged', pickV); } catch (e) { speechSynthesis.onvoiceschanged = pickV; }
   },
-  available() { return !!this.voice; },
+  /* recorded clips: a game can register real voice recordings for its lines (spoken text -> embedded mp3).
+     A line with a clip plays the recording; any other line falls back to the device's Thai voice. */
+  clips: {}, dec: {}, src: null, clipEnd: 0, pending: false,
+  addClips(map) { Object.assign(this.clips, map); },
+  hasClip(text) { return !!this.clips[String(text || '').trim()]; },
+  decode(key) {
+    if (!this.dec[key]) {
+      this.dec[key] = new Promise(res => {
+        try {
+          const bin = atob(this.clips[key].split(',')[1]), u = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+          const p = Sound.ac.decodeAudioData(u.buffer, res, () => res(null));
+          if (p && p.catch) p.catch(() => res(null));
+        } catch (e) { res(null); }
+      });
+    }
+    return this.dec[key];
+  },
+  /* decode every clip ahead of time once the audio engine exists, so the first line plays without delay */
+  warm() { if (Sound.ac) Object.keys(this.clips).forEach(k => this.decode(k)); },
+  stopClip() { if (this.src) { try { this.src.onended = null; this.src.stop(); } catch (e) { /* ignore */ } this.src = null; } this.pending = false; },
+  available() { return !!this.voice || Object.keys(this.clips).length > 0; },
   prime() {
     if (this.primed || !('speechSynthesis' in window)) return;
     this.primed = true;
     try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) { /* ignore */ }
   },
-  /* true while the guide is still talking (or has phrases queued) */
+  /* true while the guide is still talking (a clip, or the device voice with phrases queued) */
   busy() {
-    try { return !!(state.voice && this.voice && (speechSynthesis.speaking || speechSynthesis.pending)); } catch (e) { return false; }
+    if (!state.voice) return false;
+    if (this.pending || (this.src && Sound.ac && Sound.ac.currentTime < this.clipEnd)) return true;
+    try { return !!(this.voice && (speechSynthesis.speaking || speechSynthesis.pending)); } catch (e) { return false; }
   },
   say(text, opts = {}) {
-    if (!state.voice || !this.voice || !text) return false;
+    if (!state.voice || !text) return false;
+    const key = String(text).trim();
+    this.stopClip();
+    try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+    const run = ++this.run;
+    if (this.clips[key] && Sound.ac) {
+      this.pending = true;
+      this.decode(key).then(buf => {
+        if (run !== this.run) return;
+        this.pending = false;
+        if (!buf) { this.speak(text, opts, run); return; }
+        const ac = Sound.ac, s = ac.createBufferSource();
+        s.buffer = buf; s.connect(Sound.master);
+        this.src = s; this.clipEnd = ac.currentTime + buf.duration;
+        Sound.duck(true);
+        s.onended = () => { if (this.src === s) this.src = null; if (run !== this.run) return; Sound.duck(false); if (opts.onend) opts.onend(); };
+        s.start();
+      });
+      return true;
+    }
+    return this.speak(text, opts, run);
+  },
+  /* the device's own Thai voice */
+  speak(text, opts, run) {
+    if (!this.voice) return false;
     try {
-      speechSynthesis.cancel();
       const line = voiceText(text);
       if (!line) return false;
-      const run = ++this.run;
       const u = new SpeechSynthesisUtterance(line);
       u.voice = this.voice; u.lang = this.voice.lang; u.volume = 1;
       u.rate = opts.rate || this.tone.rate; u.pitch = opts.pitch || this.tone.pitch;
@@ -339,5 +385,5 @@ const Voice = {
       return true;
     } catch (e) { return false; }
   },
-  stop() { try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ } if (Sound.ac) Sound.duck(false); }
+  stop() { this.stopClip(); this.run++; try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ } if (Sound.ac) Sound.duck(false); }
 };
