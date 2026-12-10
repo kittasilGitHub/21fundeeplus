@@ -819,6 +819,7 @@ const Sound = {
         const len = Math.floor(ac.sampleRate * 1.5), buf = ac.createBuffer(1, len, ac.sampleRate), d = buf.getChannelData(0);
         for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
         this.noiseBuf = buf;
+        Voice.warm();
       } catch (e) { this.ac = null; return; }
     }
     if (this.ac.state === 'suspended') this.ac.resume().catch(() => { });
@@ -1048,8 +1049,9 @@ document.addEventListener('visibilitychange', () => {
 
 /* Thai voice through the browser's own speech engine; silent if the device has no Thai voice.
    Picks the most natural voice the device has, then sets a cute, gentle tone for that kind of voice. */
-const VOICE_FEMALE = /premwadee|achara|kanya|narisa|female|ผู้หญิง/i;
-const VOICE_MALE = /pattara|niwat|\bmale\b/i;
+/* Edge lists its Thai voices with Thai names (เปรมวดี = female, นิวัฒน์ = male), so match both spellings */
+const VOICE_FEMALE = /premwadee|เปรมวดี|achara|อัจฉรา|kanya|กัญญา|narisa|นริศา|female|ผู้หญิง/i;
+const VOICE_MALE = /pattara|ภัทร|niwat|นิวัฒน์|\bmale\b|ผู้ชาย/i;
 const VOICE_NATURAL = /natural|neural|online|premium|enhanced|siri/i;
 function voiceScore(v) {
   const n = v.name || '';
@@ -1066,12 +1068,11 @@ function voiceScore(v) {
 function voiceTone(v) {
   const n = (v && v.name) || '';
   if (VOICE_MALE.test(n) && !VOICE_FEMALE.test(n)) return { rate: 0.95, pitch: 1.5 };
-  if (VOICE_NATURAL.test(n)) return { rate: 0.96, pitch: 1.2 };
-  return { rate: 0.95, pitch: 1.3 };
+  if (VOICE_NATURAL.test(n)) return { rate: 1.0, pitch: 1.0 };   /* matched to the reference narration (แปรงฟัน_0-3_ปี.mp4): a warm woman's voice around 190 Hz, normal pace */    // e.g. Edge เปรมวดี: a bright, friendly woman's voice at normal pace
+  return { rate: 0.97, pitch: 1.3 };
 }
 /* spoken only (the words on screen stay as written): soft endings that a warm grown-up uses with a small child */
 const VOICE_WARM = [
-  [/(นะ|น่ะ)$/, 'นะจ๊ะ'],
   [/เก่งมาก$/, 'เก่งมากเลยจ้า'],
   [/แล้ว$/, 'แล้วจ้า'],
   [/(ต่อไป|ไปซอกต่อไป)$/, '$1กันเลยจ้า'],
@@ -1119,23 +1120,68 @@ const Voice = {
     pickV();
     try { speechSynthesis.addEventListener('voiceschanged', pickV); } catch (e) { speechSynthesis.onvoiceschanged = pickV; }
   },
-  available() { return !!this.voice; },
+  /* recorded clips: a game can register real voice recordings for its lines (spoken text -> embedded mp3).
+     A line with a clip plays the recording; any other line falls back to the device's Thai voice. */
+  clips: {}, dec: {}, src: null, clipEnd: 0, pending: false,
+  addClips(map) { Object.assign(this.clips, map); },
+  hasClip(text) { return !!this.clips[String(text || '').trim()]; },
+  decode(key) {
+    if (!this.dec[key]) {
+      this.dec[key] = new Promise(res => {
+        try {
+          const bin = atob(this.clips[key].split(',')[1]), u = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+          const p = Sound.ac.decodeAudioData(u.buffer, res, () => res(null));
+          if (p && p.catch) p.catch(() => res(null));
+        } catch (e) { res(null); }
+      });
+    }
+    return this.dec[key];
+  },
+  /* decode every clip ahead of time once the audio engine exists, so the first line plays without delay */
+  warm() { if (Sound.ac) Object.keys(this.clips).forEach(k => this.decode(k)); },
+  stopClip() { if (this.src) { try { this.src.onended = null; this.src.stop(); } catch (e) { /* ignore */ } this.src = null; } this.pending = false; },
+  available() { return !!this.voice || Object.keys(this.clips).length > 0; },
   prime() {
     if (this.primed || !('speechSynthesis' in window)) return;
     this.primed = true;
     try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) { /* ignore */ }
   },
-  /* true while the guide is still talking (or has phrases queued) */
+  /* true while the guide is still talking (a clip, or the device voice with phrases queued) */
   busy() {
-    try { return !!(state.voice && this.voice && (speechSynthesis.speaking || speechSynthesis.pending)); } catch (e) { return false; }
+    if (!state.voice) return false;
+    if (this.pending || (this.src && Sound.ac && Sound.ac.currentTime < this.clipEnd)) return true;
+    try { return !!(this.voice && (speechSynthesis.speaking || speechSynthesis.pending)); } catch (e) { return false; }
   },
   say(text, opts = {}) {
-    if (!state.voice || !this.voice || !text) return false;
+    if (!state.voice || !text) return false;
+    const key = String(text).trim();
+    this.stopClip();
+    try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+    const run = ++this.run;
+    if (this.clips[key] && Sound.ac) {
+      this.pending = true;
+      this.decode(key).then(buf => {
+        if (run !== this.run) return;
+        this.pending = false;
+        if (!buf) { this.speak(text, opts, run); return; }
+        const ac = Sound.ac, s = ac.createBufferSource();
+        s.buffer = buf; s.connect(Sound.master);
+        this.src = s; this.clipEnd = ac.currentTime + buf.duration;
+        Sound.duck(true);
+        s.onended = () => { if (this.src === s) this.src = null; if (run !== this.run) return; Sound.duck(false); if (opts.onend) opts.onend(); };
+        s.start();
+      });
+      return true;
+    }
+    return this.speak(text, opts, run);
+  },
+  /* the device's own Thai voice */
+  speak(text, opts, run) {
+    if (!this.voice) return false;
     try {
-      speechSynthesis.cancel();
       const line = voiceText(text);
       if (!line) return false;
-      const run = ++this.run;
       const u = new SpeechSynthesisUtterance(line);
       u.voice = this.voice; u.lang = this.voice.lang; u.volume = 1;
       u.rate = opts.rate || this.tone.rate; u.pitch = opts.pitch || this.tone.pitch;
@@ -1145,7 +1191,7 @@ const Voice = {
       return true;
     } catch (e) { return false; }
   },
-  stop() { try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ } if (Sound.ac) Sound.duck(false); }
+  stop() { this.stopClip(); this.run++; try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ } if (Sound.ac) Sound.duck(false); }
 };
 /* ---- 15-stage.js ---- */
 /* ================= stage: a canvas that fills a scene card; games draw in their own units ================= */
@@ -2656,7 +2702,7 @@ const GAME_INFO = {
   },
   brush36: {
     title: 'แปรงฟัน 5 ด่าน', short: 'แปรงฟัน', desc: 'นอก ใน บดเคี้ยว ลิ้น',
-    how: ['บีบยาสีฟันเท่าความกว้างของแปรง', 'ถูสั้นๆ ประมาณ 10 ครั้ง แล้วปัดจากเหงือกไปปลายฟัน', 'แปรงให้ครบ ด้านนอก ด้านใน ด้านบดเคี้ยว และลิ้น แล้วบ้วนน้ำออก']
+    how: ['บีบยาสีฟันเท่าความกว้างของแปรง', 'ถูสั้นๆ ในแนวขวาง', 'แปรงให้ครบ ด้านนอก ด้านใน ด้านบดเคี้ยว และลิ้น แล้วคายฟองออก']
   },
   fill36: {
     title: 'ภารกิจอุดฟัน', short: 'อุดฟัน', desc: 'หาฟันผุ แล้วรักษาให้หาย',
@@ -2664,15 +2710,15 @@ const GAME_INFO = {
   },
   floss36: {
     title: 'ไหมขัดฟัน', short: 'ไหมขัดฟัน', desc: 'ทำความสะอาดซอกฟัน',
-    how: ['เลื่อยไหมเบาๆ ผ่านซอกฟัน ห้ามกดลงตรงๆ', 'โอบฟันเป็นรูปตัว C แล้วถูขึ้นลง 2–3 ครั้ง', 'เลื่อยไหมออก แล้วเช็ดไหมก่อนไปซอกต่อไป']
+    how: ['เลื่อยไหมเบาๆ ผ่านซอกฟัน ห้ามกดลงตรงๆ', 'โอบฟันเป็นรูปตัว C แล้วถูขึ้นลง 2–3 ครั้ง', 'เลื่อยไหมออกเบาๆ แล้วไปซอกต่อไป']
   },
   food36: {
     title: 'จัดจานฟันดี', short: 'เลือกอาหาร', desc: 'ควรกิน หรือ ไม่ควรกิน',
     how: ['ดูอาหารบนจานทีละอย่าง', 'ลากหรือแตะใส่ช่อง ควรกิน หรือ ไม่ควรกิน']
   },
   cup36: {
-    title: 'ภารกิจเปลี่ยนแก้ว', short: 'เลิกขวดนม', desc: 'กดแก้วนมหรือหลอดดูด',
-    how: ['ดูว่าเพื่อนหมีตัวไหนยกขวดนม', 'รีบกดแก้วนมหรือหลอดดูดให้ทัน']
+    title: 'ภารกิจเปลี่ยนแก้ว', short: 'เลิกขวดนม', desc: 'กดแก้วนมให้ทัน',
+    how: ['ดูว่าเพื่อนหมีตัวไหนยกขวดนม', 'รีบกดแก้วนมให้ทัน']
   }
 };
 /* หัวข้อในคู่มือผู้ปกครองที่ตรงกับแต่ละเกม (ลำดับใน GUIDE_03 / GUIDE_36) จะขึ้นเป็นหัวข้อแรก */
@@ -2921,7 +2967,7 @@ views.food03 = {
       bubble.set(f.say, true, bear);
       $$('i', score)[round].classList.add('ok');
       round++;
-      await life.wait(1900);
+      await life.waitVoice(1900);   // let the voice finish what the bear says about the food
       bear.setMouth('smile'); bear.setEyes('open');
       if (round >= N) return finish();
       busy = false; draw();
@@ -2929,7 +2975,7 @@ views.food03 = {
     const finish = () => {
       bear.hop(20); bear.setEyes('happy');
       bubble.set('อิ่มแล้ว ฟันแข็งแรงด้วย ขอบคุณนะ', true, bear);
-      life.timeout(() => finishSheet('food03', {
+      life.afterVoice(() => finishSheet('food03', {
         pic: `<div class="row center" style="gap:2px">${GOOD_FOODS.map(f => `<img src="${foodIcon(f.id)}" alt="${f.name}" style="width:44px;height:44px">`).join('')}</div>`,
         title: 'ปุยฝ้ายอิ่มแล้ว!',
         text: 'อาหารที่ควรกิน: นมจืด ไข่ต้ม ฟักทอง กล้วย แตงโม บร็อคโคลี่ อะโวคาโด ส่วนน้ำอัดลม ลูกอม ช็อกโกแลต คุกกี้ โดนัท ไอศกรีม ไม่ควรกิน'
@@ -2943,6 +2989,25 @@ views.food03 = {
   update(dt) { if (this.bear) this.bear.update(dt); },
   exit() { this.bear = null; }
 };
+
+/* the tooth buddy on the table: happy when the child sorts a food right, sad when it is wrong */
+function toothMoodSVG(mood) {
+  const ink = C.ink;
+  const body = `<path d="M-72 -50C-76 -104 -26 -112 0 -88C26 -112 76 -104 72 -50C70 -10 64 30 50 70C42 96 22 100 18 78C14 56 8 44 0 44C-8 44 -14 56 -18 78C-22 100 -42 96 -50 70C-64 30 -70 -10 -72 -50Z" fill="${mood === 'sad' ? '#f3efe6' : '#fff'}" stroke="${ink}" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M-50 -66Q-58 -40 -52 -18" fill="none" stroke="#e8f4ff" stroke-width="9" stroke-linecap="round"/>`;
+  if (mood === 'happy') return body + `
+  <ellipse cx="-46" cy="-8" rx="13" ry="8" fill="#ff8fab"/><ellipse cx="46" cy="-8" rx="13" ry="8" fill="#ff8fab"/>
+  <path d="M-38 -32Q-26 -46 -14 -32M14 -32Q26 -46 38 -32" fill="none" stroke="${ink}" stroke-width="7" stroke-linecap="round"/>
+  <path d="M-26 -16Q0 26 26 -16Z" fill="#8e2145" stroke="${ink}" stroke-width="5" stroke-linejoin="round"/><path d="M-12 2Q0 12 12 2Q8 -6 0 -5Q-8 -6 -12 2Z" fill="#ff8fa6"/>
+  <g fill="#ffcf4a" stroke="${ink}" stroke-width="3" stroke-linejoin="round"><path d="M-92 -84l5 11 12 2-9 8 2 12-10-6-10 6 2-12-9-8 12-2z"/><path d="M88 -96l4 8 9 1-7 6 2 9-8-4-8 4 2-9-7-6 9-1z"/></g>`;
+  if (mood === 'sad') return body + `
+  <g fill="#9a6a3c"><circle cx="-34" cy="22" r="10"/><circle cx="32" cy="-62" r="7"/><circle cx="40" cy="36" r="6"/></g>
+  <path d="M-40 -52L-16 -44M40 -52L16 -44" stroke="${ink}" stroke-width="6" stroke-linecap="round"/>
+  <ellipse cx="-26" cy="-30" rx="8" ry="9" fill="${ink}"/><ellipse cx="26" cy="-30" rx="8" ry="9" fill="${ink}"/><circle cx="-28" cy="-33" r="3" fill="#fff"/><circle cx="24" cy="-33" r="3" fill="#fff"/>
+  <path d="M-18 2Q0 -14 18 2" fill="none" stroke="${ink}" stroke-width="6" stroke-linecap="round"/>
+  <path d="M30 -20Q24 -8 30 -2Q36 -8 30 -20Z" fill="#7fd3ff" stroke="${ink}" stroke-width="3" stroke-linejoin="round"/>`;
+  return toothBuddySVG();
+}
 
 /* ---------- 3–6: จัดจานฟันดี (drag or tap) ---------- */
 function tableScene() {
@@ -2996,6 +3061,7 @@ views.food36 = {
       placeItem();
       item.animate([{ transform: 'translate(-50%,-50%) scale(.3)', opacity: 0 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 1 }], { duration: 320, easing: 'cubic-bezier(.2,1.5,.4,1)' });
       item.addEventListener('pointerdown', startDrag);
+      if (i > 0) buddy.innerHTML = toothMoodSVG('calm');   // a fresh food: back to the usual face
       if (i === 0) { bubble.set('ลากอาหารใส่ช่องที่ถูกนะ', true); life.timeout(() => bubble.hide(), 4000); }
       else Voice.say(f.name);
     };
@@ -3027,8 +3093,10 @@ views.food36 = {
     life.on(window, 'pointermove', moveDrag); life.on(window, 'pointerup', endDrag); life.on(window, 'pointercancel', endDrag);
     life.onKill(() => { if (drag) drag.el.remove(); });
     const buddyMood = good => {
-      buddy.innerHTML = toothBuddySVG(good ? '' : '<g fill="#7a4a2a"><circle cx="-34" cy="18" r="9"/><circle cx="30" cy="-58" r="7"/></g>');
-      buddy.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-14px)' }, { transform: 'translateY(0)' }], { duration: 420 });
+      buddy.innerHTML = toothMoodSVG(good ? 'happy' : 'sad');
+      buddy.animate(good
+        ? [{ transform: 'translateY(0)' }, { transform: 'translateY(-16px)' }, { transform: 'translateY(0)' }, { transform: 'translateY(-8px)' }, { transform: 'translateY(0)' }]
+        : [{ transform: 'translateX(0)' }, { transform: 'translateX(-7px)' }, { transform: 'translateX(7px)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(0)' }], { duration: good ? 560 : 420 });
     };
     async function decide(goodBin) {
       if (busy || !item) return;
@@ -3050,7 +3118,8 @@ views.food36 = {
         buddyMood(true);
         const [x, y] = centerOf(target); FX.sparkle(x, y, 10);
         i++;
-        await life.wait(1300);
+        await life.waitVoice(1300);   // the next food comes only after the voice has finished
+        if (!life.alive) return;
         busy = false;
         if (i >= list.length) return finish();
         show();
@@ -3062,6 +3131,9 @@ views.food36 = {
         why.textContent = f.good ? `${f.name} ควรกินนะ: ${f.why}` : `${f.name} ไม่ควรกินนะ: ${f.why}`;
         Voice.say(why.textContent);
         buddyMood(false);
+        busy = true;                  // let the explanation finish before the child tries again
+        await life.waitVoice(600);
+        busy = false;
       }
     }
     binG.addEventListener('click', () => decide(true));
@@ -3070,7 +3142,7 @@ views.food36 = {
       setPill(); why.textContent = '';
       const stars = mistakes <= 1 ? 3 : mistakes <= 3 ? 2 : 1;
       bubble.set('จัดจานครบแล้ว เก่งมาก', true);
-      life.timeout(() => finishSheet('food36', {
+      life.afterVoice(() => finishSheet('food36', {
         stars, title: 'จัดจานฟันดีครบแล้ว!',
         pic: `<div class="row center" style="gap:2px">${GOOD_FOODS.map(f => `<img src="${foodIcon(f.id)}" alt="${f.name}" style="width:42px;height:42px">`).join('')}</div>`,
         text: mistakes ? `ตอบผิดไป ${mistakes} ครั้ง ลองใหม่ให้ได้ 3 ดาวนะ` : 'ไม่ผิดเลยสักครั้ง สุดยอด!',
@@ -3082,7 +3154,6 @@ views.food36 = {
     show();
   }
 };
-
 /* ---- 85-guide.js ---- */
 /* ================= คู่มือผู้ปกครอง ================= */
 views.guide = {

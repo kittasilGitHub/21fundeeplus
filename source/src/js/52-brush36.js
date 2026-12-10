@@ -1,6 +1,6 @@
 /* ================= 3–6: แปรงฟัน 5 ด่าน
-   ยาสีฟันเท่าความกว้างแปรง › ด้านนอก (ถูสั้นๆ 10 ครั้ง แล้วปัด: ฟันบนปัดลง ฟันล่างปัดขึ้น) › ด้านใน › ด้านบดเคี้ยวฟันกราม › แปรงลิ้น
-   ครบ 2 นาที (ถ้ายังไม่ครบ มีรอบไล่แบคทีเรีย) › คายฟองแล้วบ้วนน้ำออก ================= */
+   ยาสีฟันเท่าความกว้างแปรง › ด้านนอก (ถูสั้นๆ ในแนวขวาง 10 ครั้ง) › ด้านใน › ด้านบดเคี้ยวฟันกราม › แปรงลิ้น
+   › คายฟองแล้วบ้วนน้ำออก (no sweep step and no 2-minute timer) ================= */
 const avgOf = (arr, f) => arr.reduce((a, x) => a + f(x), 0) / Math.max(1, arr.length);
 
 views.brush36 = {
@@ -14,10 +14,10 @@ views.brush36 = {
     const P = makePatient([4, 5, 6]);
     const badge = patientBadge(P, 'happy'); card.append(badge.el);
     const bubble = makeBubble(card);
-    const task = taskBox(), clock = clockBar(120);
+    const task = taskBox();
     const act = h('button', { class: 'btn big-act', type: 'button' });
     const hint = h('p', { class: 'hint' });
-    root.append(lv.el, card, task.el, clock.el, act, hint);
+    root.append(lv.el, card, task.el, act, hint);
 
     const M = buildMouth();
     const SECS = [
@@ -29,6 +29,7 @@ views.brush36 = {
       { name: 'ฟันล่างขวา', upper: false, f: T => T.arch === 'L' && T.side === 1 && T.idx >= 2 }
     ];
     SECS.forEach((S, i) => { S.i = i; S.teeth = M.teeth.filter(S.f); S.cx = avgOf(S.teeth, T => T.cx); S.cy = avgOf(S.teeth, T => T.cy); });
+    const MID_Y = (avgOf(SECS.filter(S => S.upper), S => S.cy) + avgOf(SECS.filter(S => !S.upper), S => S.cy)) / 2;   // between the arches
     const secOf = new Map(); SECS.forEach(S => S.teeth.forEach(T => secOf.set(T.id, S)));
     const plq = { 2: M.teeth.map(makePlaque), 3: M.teeth.map(makePlaque) };
     const mkState = () => SECS.map(() => ({ strokes: 0, done: false, anim: 0 }));
@@ -43,10 +44,10 @@ views.brush36 = {
         bits: teeth.map(() => Array.from({ length: 5 }, () => ({ u: rand(-0.32, 0.32), v: rand(-0.3, 0.3), r: rand(6, 11), col: pick(['#8a5a2b', '#6cbf3c', 'rgba(238,188,58,.95)', '#c9472f']) }))) });
     }
     const NEED = 10;
-    let level = -1, view = 'outer', sub = '', archKey = 'L', total = 0, foam = [], germs = [], idle = 0, mood = 'calm', bubbleT = 0, hintT = 0, wrongSweeps = 0, longT = 0;
-    let tongue = 0, bonus = false, spitStep = 0, finished = false, lastTip = null, moveT = 0, overTarget = false;
+    let level = -1, view = 'outer', sub = '', archKey = 'L', total = 0, foam = [], germs = [], idle = 0, mood = 'calm', bubbleT = 0, longT = 0;
+    let tongue = 0, spitStep = 0, finished = false, lastTip = null, moveT = 0, overTarget = false;
     const trX = strokeTracker(), trY = strokeTracker();
-    let hist = [];
+    let hist = [], curSec = null;
     const say = (t, sec = 3.4) => { bubble.set(t, true); bubbleT = sec; };
     const paste = new PasteStep('width', () => { if (life.alive) startLevel(1); }, t => say(t));
 
@@ -54,18 +55,31 @@ views.brush36 = {
       vx: 40, vy: 30, vw: 1100, vh: 720,
       down: () => { if (level === 0) { paste.press(); act.classList.add('held'); } idle = 0; hist = []; trX.reset(); trY.reset(); lastTip = stage.tip(); hist.push([performance.now() / 1000, lastTip[0], lastTip[1]]); },
       move: () => { if (stage.p.down) onMove(stage.tip()); },
-      up: () => { if (level === 0) { paste.release(); act.classList.remove('held'); } lastTip = null; hist = []; Sound.stopLoop('brush'); }
+      up: () => { if (level === 0) { paste.release(); act.classList.remove('held'); } lastTip = null; curSec = null; hist = []; Sound.stopLoop('brush'); }
     });
     /* input is handled per pointer event, so quick flicks are never missed */
     function onMove(tip) {
       if (!(level > 0)) return;
-      if (lastTip) { const d = dist(tip[0], tip[1], lastTip[0], lastTip[1]); if (d > 0.8) { moveT = 0.16; idle = 0; if (Math.random() < 0.45 && level !== 4) foamAdd(foam, M.opening, tip[0], tip[1], 1); } }
+      if (lastTip) { const d = dist(tip[0], tip[1], lastTip[0], lastTip[1]); if (d > 0.8) { moveT = 0.16; idle = 0; if (level !== 4) addFoam(tip); } }
       lastTip = tip;
       const now = performance.now() / 1000;
       hist.push([now, tip[0], tip[1]]); while (hist.length && now - hist[0][0] > 0.45) hist.shift();
-      if (level === 2 || level === 3) overTarget = outerInner(tip);
+      if (level === 2 || level === 3) { overTarget = outerInner(tip); curSec = secAt(tip[0], tip[1]); }
       else if (level === 4) overTarget = chewing(tip);
-      else if (level === 5) overTarget = tongueOrBonus(tip, 0);
+      else if (level === 5) overTarget = tongueOrBonus(tip);
+    }
+    /* foam while brushing: its own higher limit, so the lower teeth (brushed last) still get foam;
+       the lower front teeth get extra */
+    function addFoam(tip) {
+      const S = (level === 2 || level === 3) ? secAt(tip[0], tip[1]) : null;
+      const lowFront = S && S.i === 4;
+      if (Math.random() >= (lowFront ? 0.9 : 0.45)) return;
+      for (let i = 0, n = lowFront ? 4 : 1; i < n && foam.length < 600; i++) {
+        let fx, fy;
+        if (lowFront) { const T = pick(S.teeth); fx = T.cx + rand(-0.5, 0.5) * T.w; fy = T.cy + rand(-0.4, 0.4) * T.h; }   // right on the lower front teeth
+        else { fx = tip[0] + rand(-38, 38); fy = tip[1] + rand(-14, 14); }
+        if (HIT.isPointInPath(M.opening, fx, fy)) foam.push({ x: fx, y: fy, r: rand(5, 12), p: rand(0, 6) });
+      }
     }
     life.onKill(() => { stage.destroy(); Sound.stopLoops(); });
     const VIEW_MOUTH = [40, 30, 1100, 720], VIEW_ARCH = [90, 130, 820, 460];
@@ -80,7 +94,7 @@ views.brush36 = {
     function setTask() {
       if (level === 2 || level === 3) {
         const left = ss[level].filter(s => !s.done).length;
-        task.set(sideDiagram(level === 2 ? 'out' : 'in'), `ด่าน ${level}: ${level === 2 ? 'ด้านนอก (ฝั่งแก้ม)' : 'ด้านใน (ฝั่งลิ้น)'}`, `ถูสั้นๆ ซ้าย-ขวา 10 ครั้ง แล้วปัด ฟันบนปัดลง ฟันล่างปัดขึ้น (เหลือ ${left} ส่วน)`);
+        task.set(sideDiagram(level === 2 ? 'out' : 'in'), `ด่าน ${level}: ${level === 2 ? 'ด้านนอก (ฝั่งแก้ม)' : 'ด้านใน (ฝั่งลิ้น)'}`, `ถูสั้นๆ ในแนวขวาง 10 ครั้ง (เหลือ ${left} ส่วน)`);
       }
     }
     function startLevel(n) {
@@ -98,7 +112,7 @@ views.brush36 = {
         lv.set(n);
         stage.setView(...VIEW_MOUTH);
         act.style.display = 'none';
-        hint.textContent = n === 1 ? 'ถูสั้นๆ จนครบ 10 ครั้ง แล้วลากนิ้วตามลูกศรเพื่อปัด' : 'ด้านในก็ทำเหมือนกัน ถูสั้นๆ 10 ครั้ง แล้วปัด';
+        hint.textContent = n === 1 ? 'ลากนิ้วไปมาสั้นๆ ซ้าย-ขวา บนฟันแต่ละส่วน จนครบ 10 ครั้ง' : 'ด้านในก็ทำเหมือนกัน ถูสั้นๆ ในแนวขวาง 10 ครั้ง';
         setTask();
         say(n === 1 ? 'แปรงด้านนอกก่อน ถูสั้นๆ ซ้าย ขวา สิบครั้ง' : 'ต่อไปด้านในฝั่งลิ้น ทำเหมือนเดิมนะ');
       } else if (n === 3) {
@@ -155,20 +169,13 @@ views.brush36 = {
         }
       }
     }
-    function startBonus() {
-      bonus = true; sub = 'bonus';
-      task.set(zoneIcon(5), 'แปรงต่อให้ครบ 2 นาที', 'ไล่แบคทีเรียที่ซ่อนอยู่บนฟัน จนนาฬิกาเต็ม');
-      hint.textContent = 'แปรงฟันจริงก็ต้องแปรงให้ครบ 2 นาทีนะ';
-      say('ยังไม่ครบ 2 นาทีเลย แปรงต่อไล่แบคทีเรียนะ');
-    }
     function startSpit() {
-      bonus = false; sub = 'spit'; spitStep = 0; Sound.stopLoop('brush');
-      germs.forEach(g => popGerm(stage, g)); germs = [];
+      sub = 'spit'; spitStep = 0; Sound.stopLoop('brush');
       SFX.level();
       task.set(zoneIcon(5), 'คายฟองแล้วบ้วนน้ำออก', 'ใช้น้ำน้อยๆ ฟลูออไรด์จะได้อยู่บนฟันนานๆ');
       act.style.display = ''; act.innerHTML = '<span>คายฟอง</span>'; act.className = 'btn mint big-act';
       hint.textContent = '';
-      say('ครบ 2 นาทีแล้ว คายฟองออกนะ');
+      say('แปรงครบทุกด้านแล้ว คายฟองออกนะ');
       if (foam.length < 50) foamAdd(foam, M.opening, M.cx, M.cy, 60, 260);
     }
     function doSpit() {
@@ -185,11 +192,11 @@ views.brush36 = {
         for (let i = 0; i < 18; i++) FX.add({ type: 'drop', x: x + rand(-40, 40), y, vx: rand(-160, 160), vy: rand(120, 420), g: 900, life: 0.8, size: rand(5, 9), color: 'rgba(140,210,255,.95)' });
         lv.set(5); mood = 'happy'; badge.mood('happy');
         say('ฟันสะอาดทั้งปากแล้ว');
-        const stars = clamp(3 - (paste.retries ? 1 : 0) - (wrongSweeps >= 3 ? 1 : 0), 1, 3);
+        const stars = clamp(3 - (paste.retries ? 1 : 0), 1, 3);
         life.afterVoice(() => finishSheet('brush36', {
           stars, pic: PIC.brush36(), title: 'แปรงครบ 5 ด่านแล้ว!',
-          text: `ช่วยน้อง${P.name} แปรงครบทุกด้านและครบ 2 นาที`,
-          facts: [['10', 'ถูสั้นๆ ซ้าย-ขวา แล้วปัดจากเหงือกไปปลายฟัน'], ['3', 'แปรงครบด้านนอก ด้านใน ด้านบดเคี้ยว และลิ้น'], ['2', 'นาที วันละ 2 ครั้ง เช้าและก่อนนอน']]
+          text: `ช่วยน้อง${P.name} แปรงครบทุกด้านแล้ว`,
+          facts: [['10', 'ถูสั้นๆ ในแนวขวาง ทีละส่วน'], ['3', 'แปรงครบด้านนอก ด้านใน ด้านบดเคี้ยว และลิ้น'], ['2', 'ครั้งต่อวัน เช้าและก่อนนอน']]
         }), 1400);
       }
     }
@@ -204,22 +211,12 @@ views.brush36 = {
         if (moveT > 0) {
           moveT -= dt;
           brushing = overTarget;
-          if (level === 5 && sub === 'bonus') tongueOrBonus(stage.tip(), dt);
         }
       } else idle += dt;
       if (brushing) { total += dt; mood = 'happy'; Loops.brush(); if (Math.random() < dt * 6) SFX.scrub(); }
       else { Sound.stopLoop('brush'); if (!Pp.down) mood = 'calm'; }
-      if (level === 5 && sub === 'tongue' && tongue >= 8) { if (total < 120) startBonus(); else startSpit(); }
-      if (level === 5 && sub === 'bonus') {
-        if (total >= 120) startSpit();
-        else if (germs.filter(g => g.alive).length < 2 && Math.random() < dt * 1.2) {
-          const T = pick(M.teeth), [x, y] = T.L2W(0, T.h * 0.55), g = makeGerm(x, y, 20); g.hp = 0; g.born = 0; germs.push(g);
-        }
-      }
-      for (const g of germs) g.born = Math.min(1, (g.born || 0) + dt * 3);
-      germs = germs.filter(g => g.alive);
+      if (level === 5 && sub === 'tongue' && tongue >= 8) startSpit();
       if (longT > 0) longT -= dt;
-      clock.set(total);
       render();
     };
     function outerInner(tip) {
@@ -230,22 +227,8 @@ views.brush36 = {
         const r = trX.feed(tip, [1, 0]);
         if (r === 1 && st.strokes < NEED) {
           st.strokes++;
-          if (st.strokes === NEED) { SFX.good(); say(S.upper ? 'ครบ 10 ครั้ง ปัดลงจากเหงือกเลย' : 'ครบ 10 ครั้ง ปัดขึ้นจากเหงือกเลย', 2.6); }
+          if (st.strokes === NEED) sectionDone(S);   // 10 short side-to-side strokes clean the section
         } else if (r === -1 && longT <= 0) { longT = 5; say('ถูสั้นๆ นะ ไม่ต้องลากยาว', 2.4); }
-        /* the sweep: a quick vertical move from the gum toward the tip */
-        if (hist.length > 2) {
-          const [, x0, y0] = hist[0], dy = tip[1] - y0, dx = tip[0] - x0;
-          if (Math.abs(dy) >= 55 && Math.abs(dy) > Math.abs(dx) * 1.3) {
-            const S0 = secAt(x0, y0, 1.4) || secAt((x0 + tip[0]) / 2, (y0 + tip[1]) / 2, 1.4) || S;
-            const st0 = ss[level][S0.i];
-            hist = [];
-            if (!st0.done) {
-              if (st0.strokes < NEED) { if ((hintT -= 1) <= 0) { hintT = 3; say(`ถูสั้นๆ ก่อนอีก ${NEED - st0.strokes} ครั้ง`, 2); } }
-              else if ((dy > 0) === S0.upper) sectionDone(S0);
-              else { wrongSweeps++; SFX.wrong(); say(S0.upper ? 'ฟันบนปัดลงจากเหงือกนะ' : 'ฟันล่างปัดขึ้นจากเหงือกนะ', 2.4); }
-            }
-          }
-        }
       }
       return true;
     }
@@ -258,51 +241,28 @@ views.brush36 = {
       if (r === 1) { G.strokes++; if (G.strokes >= NEED) archDone(G); }
       return true;
     }
-    function tongueOrBonus(tip, dt) {
+    function tongueOrBonus(tip) {
       if (sub === 'tongue') {
         if (!HIT.isPointInPath(M.tongue, tip[0], tip[1])) return false;
         const r1 = trX.feed(tip, [1, 0]), r2 = trY.feed(tip, [0, 1]);
         if (r1 === 1 || r2 === 1) { tongue++; if (tongue % 3 === 0) SFX.ting(); }
         return true;
       }
-      if (sub === 'bonus') {
-        let over = false;
-        for (const T of M.teeth) if (dist(T.cx, T.cy, tip[0], tip[1]) < Math.max(T.w, T.h) * 0.85) { over = true; break; }
-        if (dt > 0) for (const g of germs) if (g.alive && dist(g.x, g.y, tip[0], tip[1]) < 70) { g.hp += dt * 1.4; g.shake = 6; if (g.hp >= 1) popGerm(stage, g); }
-        return over;
-      }
       return false;
     }
 
     /* ---------- drawing ---------- */
     function drawCounters(c, st) {
-      const fs = 20 / stage.s;
+      const fs = 22 / stage.s;
       for (const S of SECS) {
         const s0 = st[S.i];
         if (s0.done) continue;
-        if (s0.strokes >= NEED) {
-          /* ready: the teeth glow and a big arrow shows the sweep from the gum toward the tip */
-          const kk = 0.5 + 0.5 * Math.sin(time * 5);
-          c.save(); c.lineWidth = 8; c.strokeStyle = `rgba(255,207,74,${(0.45 + 0.5 * kk).toFixed(2)})`; S.teeth.forEach(T => c.stroke(T.path)); c.restore();
-          const T = S.teeth[Math.floor(S.teeth.length / 2)], u = 1 / stage.s;
-          const [bx, by] = T.L2W(0, 0), [ex, ey] = T.L2W(0, T.h);
-          const L0 = Math.hypot(ex - bx, ey - by) || 1, ux = (ex - bx) / L0, uy = (ey - by) / L0;
-          const half = 36 * u, mx = (bx + ex) / 2, my = (by + ey) / 2;
-          const gx = mx - ux * half, gy = my - uy * half, tx = mx + ux * half, ty = my + uy * half;
-          const k = (time * 1.3) % 1;
-          c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
-          c.lineWidth = 15 * u; c.strokeStyle = '#fff'; c.beginPath(); c.moveTo(gx, gy); c.lineTo(tx, ty); c.stroke();
-          c.lineWidth = 8 * u; c.strokeStyle = '#ff4f7a'; c.beginPath(); c.moveTo(gx, gy); c.lineTo(tx, ty); c.stroke();
-          const hx = 15 * u, px = -uy, py = ux;
-          c.fillStyle = '#ff4f7a'; c.strokeStyle = '#fff'; c.lineWidth = 4 * u;
-          c.beginPath(); c.moveTo(tx + ux * hx, ty + uy * hx); c.lineTo(tx + px * hx - ux * hx * 0.3, ty + py * hx - uy * hx * 0.3); c.lineTo(tx - px * hx - ux * hx * 0.3, ty - py * hx - uy * hx * 0.3); c.closePath(); c.stroke(); c.fill();
-          c.globalAlpha = 1 - k; c.fillStyle = '#ffcf4a'; c.beginPath(); c.arc(lerp(gx, tx, k), lerp(gy, ty, k), 7 * u, 0, Math.PI * 2); c.fill();
-          c.restore();
-        } else if (s0.strokes > 0) {
-          const y = S.upper ? S.cy - 70 : S.cy + 70;
-          c.save(); c.beginPath(); c.arc(S.cx, y, fs * 1.25, 0, Math.PI * 2); fillInk(c, 'rgba(255,255,255,.94)', 5);
-          c.fillStyle = INK; c.font = `600 ${fs}px Mitr, 'Leelawadee UI', Tahoma, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
-          c.fillText(`${s0.strokes}/10`, S.cx, y + 1);
+        if (s0.strokes > 0 || S === curSec) {
+          /* the count sits inside the mouth, between the arches, so lips and chin never hide it */
+          const y = MID_Y, r = fs * 1.7;
+          c.save(); c.beginPath(); c.arc(S.cx, y, r, 0, Math.PI * 2); fillInk(c, s0.strokes ? '#ffcf4a' : 'rgba(255,255,255,.94)', 5);
+          c.fillStyle = INK; c.font = `700 ${fs * 1.15}px Mitr, 'Leelawadee UI', Tahoma, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+          c.fillText(`${s0.strokes}/${NEED}`, S.cx, y + 1);
           c.restore();
         }
       }
@@ -367,11 +327,7 @@ views.brush36 = {
         /* a hint hand when nothing happens for a while */
         if (!tip && idle > 3 && (level === 2 || level === 3)) {
           const S = SECS.find(S0 => !ss[level][S0.i].done);
-          if (S) {
-            const st = ss[level][S.i];
-            if (st.strokes < NEED) { const k = (time * 1.4) % 1, x = S.cx - 50 + Math.abs(k * 2 - 1) * 100; drawHand(c, x, S.cy + 14, 0.4, 0.95); }
-            else { const k = (time * 0.9) % 1, y = S.upper ? S.cy - 60 + k * 120 : S.cy + 60 - k * 120; drawHand(c, S.cx + 10, y, 0.3, 0.95); }
-          }
+          if (S) { const k = (time * 1.4) % 1, x = S.cx - 50 + Math.abs(k * 2 - 1) * 100; drawHand(c, x, S.cy + 14, 0.4, 0.95); }
         } else if (!tip && idle > 3 && level === 4) {
           const G = AG.find(g => g.key === archKey && !g.done);
           if (G) { const k = Math.abs(((time * 1.2) % 1) * 2 - 1) - 0.5; drawHand(c, G.cx + G.ax[0] * 80 * k, G.cy + G.ax[1] * 80 * k + 10, 0.4, 0.95); }
@@ -380,10 +336,10 @@ views.brush36 = {
       if (level === 0) paste.draw(c, vis, stage.s);
     }
     this.debug = () => ({
-      level, sub, archKey, total, tongue, bonus, finished, paste: paste.state,
+      level, sub, archKey, total, tongue, finished, paste: paste.state,
       secs: (level === 2 || level === 3) ? SECS.map(S => ({ ...ss[level][S.i], upper: S.upper, pts: S.teeth.map(T => stage.toClient(T.cx, T.cy)), c: stage.toClient(S.cx, S.cy) })) : [],
       groups: level === 4 ? AG.filter(g => g.key === archKey).map(g => ({ done: g.done, strokes: g.strokes, c: stage.toClient(g.cx, g.cy), ax: g.ax })) : [],
-      tongueC: stage.toClient(M.cx, M.tongueTop + 60), germs: germs.map(g => stage.toClient(g.x, g.y)), scale: stage.s
+      tongueC: stage.toClient(M.cx, M.tongueTop + 60), scale: stage.s
     });
     startLevel(0);
     render();
@@ -391,3 +347,24 @@ views.brush36 = {
   update(dt) { if (this._u) this._u(dt); },
   exit() { this._u = null; }
 };
+
+/* ---- voice clips: generated by tools/make_voice.py (เปรมวดี). Do not edit by hand. ---- */
+Voice.addClips({
+  "บีบยาสีฟันให้เท่าความกว้างของแปรงนะ": "__MP3:tts/4b9a81238f47.mp3__",
+  "แปรงด้านนอกก่อน ถูสั้นๆ ซ้าย ขวา สิบครั้ง": "__MP3:tts/68a7969e2202.mp3__",
+  "ต่อไปด้านในฝั่งลิ้น ทำเหมือนเดิมนะ": "__MP3:tts/77c374aeb7c9.mp3__",
+  "ด้านบดเคี้ยวของฟันกราม ถูไปมาให้เศษอาหารหลุดนะ": "__MP3:tts/5b8ced2a10d1.mp3__",
+  "แปรงลิ้นเบาๆ ด้วยนะ": "__MP3:tts/b10fc40a3d4f.mp3__",
+  "ด้านนอกสะอาดแล้ว เก่งมาก": "__MP3:tts/7f68e8871dec.mp3__",
+  "ด้านในสะอาดแล้ว เยี่ยมเลย": "__MP3:tts/efec012fd091.mp3__",
+  "สะอาดแล้ว": "__MP3:tts/264b4743fa74.mp3__",
+  "เก่งมาก ต่อไปเลย": "__MP3:tts/7aec7fd700a8.mp3__",
+  "ส่วนนี้สะอาดเอี่ยม": "__MP3:tts/c847d34650eb.mp3__",
+  "ฟันกรามล่างสะอาดแล้ว ต่อไปฟันกรามบน": "__MP3:tts/54654e3903a3.mp3__",
+  "ด้านบดเคี้ยวสะอาดแล้ว": "__MP3:tts/bc2d2c037187.mp3__",
+  "แปรงครบทุกด้านแล้ว คายฟองออกนะ": "__MP3:tts/72308d9cf176.mp3__",
+  "จิบน้ำนิดเดียว แล้วบ้วนออกนะ": "__MP3:tts/25f5b1ca5060.mp3__",
+  "ฟันสะอาดทั้งปากแล้ว": "__MP3:tts/eb70ae67cb62.mp3__",
+  "ถูสั้นๆ นะ ไม่ต้องลากยาว": "__MP3:tts/874bb36d592c.mp3__"
+});
+/* ---- end of generated voice clips ---- */

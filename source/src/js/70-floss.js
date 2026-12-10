@@ -1,5 +1,8 @@
 /* ================= 3–6: ไหมขัดฟัน (4 ขั้นตามเอกสาร v3)
-   1 เลื่อยผ่านจุดสัมผัสเบาๆ (กดลงตรงๆ จะบาดเหงือก) 2 โอบตัว C 3 ขึ้น-ลง 2–3 ครั้งทีละซี่ 4 เลื่อยออกแล้วเช็ดไหม ================= */
+   1 เลื่อยผ่านจุดสัมผัสเบาๆ (กดลงตรงๆ จะบาดเหงือก) 2 โอบตัว C 3 ขึ้น-ลง 2–3 ครั้งทีละซี่ 4 เลื่อยออก แล้วไปซอกต่อไป (no wiping step) ================= */
+/* the real floss pick shown on the cover (photo supplied by the project owner) */
+GAME_INFO.floss36.photo = { src: '__IMG:floss-pick.png__', cap: 'ไหมขัดฟันแบบมีด้ามจับ (ของจริง)', note: 'ผู้ปกครองช่วยใช้ให้ลูกได้นะ' };
+
 function flossDiagram(step) {
   const ink2 = INK, mint = '#35d6bd';
   const teeth = `<rect x="14" y="16" width="44" height="48" rx="16" fill="#fff" stroke="${ink2}" stroke-width="3"/><rect x="62" y="16" width="44" height="48" rx="16" fill="#fff" stroke="${ink2}" stroke-width="3"/>`;
@@ -21,9 +24,8 @@ views.floss36 = {
     const card = h('div', { class: 'scene-card stage-card' });
     const bubble = makeBubble(card);
     const task = taskBox();
-    const act = h('button', { class: 'btn big-act', type: 'button', style: 'display:none' });
     const hint = h('p', { class: 'hint' });
-    root.append(gapsEl, lv.el, card, task.el, act, hint);
+    root.append(gapsEl, lv.el, card, task.el, hint);
 
     /* ---- geometry: two molars touching at (500, CY); the right tooth is the mirror image ---- */
     const SA = 0.78;
@@ -48,7 +50,7 @@ views.floss36 = {
     life.onKill(() => { stage.destroy(); Sound.stopLoops(); });
 
     let gi = 0, flip = false, step = 'saw', fy = CY - 60, fx = 500, wrapK = 0, wrapSide = 0, snaps = 0, ouchT = 0, mood = 'calm';
-    let plaque = { A: 1, B: 1 }, food = 1, cycles = { A: 0, B: 0 }, reachedBottom = false, flossDirt = 0, tissue = 0, sawT = 0, finished = false;
+    let plaque = { A: 1, B: 1 }, food = 1, cycles = { A: 0, B: 0 }, reachedBottom = false, flossDirt = 0, sawT = 0, finished = false;
     let drag = null;
     const tr = strokeTracker();
     const say = (t, sec = 3.2) => { bubble.set(t, true); life.timeout(() => { if (bubble.el.textContent === t) bubble.hide(); }, sec * 1000); };
@@ -60,9 +62,8 @@ views.floss36 = {
 
     function setStep(s) {
       step = s;
-      const idx = { saw: 0, wrapA: 1, cleanA: 2, wrapB: 1, cleanB: 2, out: 3, wipe: 3, done: 4 }[s];
+      const idx = { saw: 0, wrapA: 1, cleanA: 2, wrapB: 1, cleanB: 2, out: 3, done: 4 }[s];
       lv.set(idx);
-      act.style.display = s === 'wipe' ? '' : 'none';
       const G = GAPS[gi];
       if (s === 'saw') {
         task.set(flossDiagram(0), 'ขั้นที่ 1: เลื่อยผ่านจุดสัมผัสเบาๆ', 'ลากนิ้วไปมาซ้าย-ขวา ไหมจะค่อยๆ ผ่านจุดที่ฟันชิดกันลงไป ห้ามกดลงตรงๆ');
@@ -81,15 +82,11 @@ views.floss36 = {
       } else if (s === 'out') {
         task.set(flossDiagram(0), 'ขั้นที่ 4: เลื่อยไหมออกเบาๆ', 'ลากนิ้วไปมาซ้าย-ขวา ไหมจะค่อยๆ ขึ้นมาจากซอกฟัน');
         say('เลื่อยเบาๆ ดึงไหมออกมานะ');
-      } else if (s === 'wipe') {
-        task.set(flossDiagram(3), 'ขั้นที่ 4: เช็ดคราบที่ติดเส้นไหม', 'เช็ดด้วยกระดาษทิชชู หรือล้างน้ำสะอาด ก่อนไปซอกถัดไป');
-        act.innerHTML = '<span>เช็ดไหมด้วยทิชชู</span>'; act.className = 'btn mint big-act';
-        say('เช็ดเส้นไหมให้สะอาดก่อนนะ');
       }
     }
     function startGap(i) {
       gi = i; flip = GAPS[i].flip;
-      fy = CY - 60; fx = 500; wrapK = 0; wrapSide = 0; plaque = { A: 1, B: 1 }; food = 1; cycles = { A: 0, B: 0 }; reachedBottom = false; flossDirt = 0; tissue = 0;
+      fy = CY - 60; fx = 500; wrapK = 0; wrapSide = 0; plaque = { A: 1, B: 1 }; food = 1; cycles = { A: 0, B: 0 }; reachedBottom = false; flossDirt = 0;
       plqA = plq(-1); plqB = plq(1); mood = 'calm'; tr.reset();
       stage.setView(250, flip ? 260 : 180, 500, 360);
       setStep('saw');
@@ -112,7 +109,7 @@ views.floss36 = {
           const [, hx, hy] = drag.hist[0];
           if (fy < CY + 4 && sy - hy > 46 && Math.abs(sx - hx) < 26) return snap();
           if (r === 1) { sawT = 0.25; fy += fy < CY - 12 ? 8 : 5; SFX.scrub(); if (fy >= CY + 6) passed(); }
-        } else if (r === 1) { sawT = 0.25; fy -= 10; SFX.scrub(); if (fy <= CY - 46) { fy = CY - 60; setStep('wipe'); SFX.good(); } }
+        } else if (r === 1) { sawT = 0.25; fy -= 10; SFX.scrub(); if (fy <= CY - 46) { fy = CY - 60; gapDone(); } }
       } else if (step === 'wrapA' || step === 'wrapB') {
         const dx = sx - drag.x0, want = step === 'wrapA' ? -1 : 1;
         wrapK = clamp(dx * want / 46, 0, 1);
@@ -149,20 +146,15 @@ views.floss36 = {
       say('โอ๊ย! อย่ากดไหมลงตรงๆ เหงือกจะบาด ค่อยๆ เลื่อยไปมานะ', 3.6);
       life.timeout(() => { tween(0.4, k => { fy = lerp(PAPY + 6, CY - 60, k); }, ease.inOut).then(() => { if (life.alive) { mood = 'calm'; setStep('saw'); } }); }, 900);
     }
-    act.addEventListener('click', async () => {
-      if (step !== 'wipe') return;
-      Sound.unlock(); SFX.wipe();
-      step = 'wiping'; act.disabled = true;
-      await tween(0.6, k => { tissue = k; flossDirt = (1 - k) * flossDirt; }, ease.inOut);
-      if (!life.alive) return;
-      act.disabled = false;
+    /* the floss is out: this gap is done, straight on to the next one */
+    async function gapDone() {
+      step = 'between'; Sound.stopLoop('floss'); SFX.good(); SFX.sparkle();
       $$('i', gapsEl)[gi].classList.add('ok');
-      SFX.sparkle();
-      if (gi + 1 < GAPS.length) { say('ซอกนี้สะอาดแล้ว ไปซอกต่อไป'); await life.waitVoice(1100); startGap(gi + 1); }
+      if (gi + 1 < GAPS.length) { say('ซอกนี้สะอาดแล้ว ไปซอกต่อไป'); await life.waitVoice(1100); if (life.alive) startGap(gi + 1); }
       else finish();
-    });
+    }
     function finish() {
-      finished = true; lv.set(4); act.style.display = 'none'; mood = 'happy';
+      finished = true; lv.set(4); mood = 'happy';
       say('ซอกฟันสะอาดครบทุกซอกแล้ว');
       const stars = snaps === 0 ? 3 : snaps <= 2 ? 2 : 1;
       life.afterVoice(() => finishSheet('floss36', {
@@ -270,13 +262,6 @@ views.floss36 = {
         c.restore();
       }
       drawFlosser(c, at);
-      if (tissue > 0) {
-        const tx = 500 + 160, ty = CY - 150 + Math.sin(tissue * Math.PI) * -20;
-        c.save(); c.globalAlpha = Math.min(1, tissue * 3) * (tissue > 0.85 ? (1 - tissue) / 0.15 : 1);
-        c.beginPath(); c.moveTo(tx - 70, ty - 40); c.lineTo(tx + 70, ty - 50); c.lineTo(tx + 80, ty + 46); c.lineTo(tx - 76, ty + 50); c.closePath(); fillInk(c, '#ffffff', 5);
-        c.fillStyle = '#8a5a2b'; c.beginPath(); c.arc(tx - 10, ty + 6, 6, 0, Math.PI * 2); c.fill(); c.fillStyle = '#6cbf3c'; c.beginPath(); c.arc(tx + 12, ty, 5, 0, Math.PI * 2); c.fill();
-        c.restore();
-      }
       c.restore();
       const fm = mood === 'ouch' ? 'ouch' : (plaque.A <= 0 && step !== 'saw' ? 'happy' : mood);
       const [lx, ly] = faceAt(-1), [rx, ry] = faceAt(1);

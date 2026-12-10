@@ -585,7 +585,7 @@ views.cert = {
 
     const fname = () => `เกียรติบัตร-${certDisplayName().replace(/[\\/:*?"<>|]+/g, '')}.png`;
     let hostDl = null;
-    certHostDownloads().then(d => { if (d && life.alive) { hostDl = d; shareBtn.style.display = 'none'; } });
+    certHostDownloads().then(d => { if (d && life.alive) hostDl = d; });
     const saveBtn = btn('บันทึกรูปลงเครื่อง', 'mint', async () => {
       if (!pics) return;
       drawCert(c, pics);
@@ -605,23 +605,11 @@ views.cert = {
       if (CERT_FRAMED) toast('ถ้ารูปไม่ลงเครื่อง ใช้ปุ่ม "เปิดเป็นรูป" แล้วกดค้างที่รูปนะ', 'info', 3400);
       else toast('บันทึกรูปแล้ว', 'good');
     }, 'save');
-    const shareBtn = btn('แชร์', 'white', async () => {
-      if (!pics) return;
-      drawCert(c, pics);
-      const blob = await certBlob(cv);
-      try {
-        if (blob && navigator.canShare) {
-          const file = new File([blob], fname(), { type: 'image/png' });
-          if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'เกียรติบัตร ' + BRAND }); return; }
-        }
-      } catch (e) { if (e && e.name === 'AbortError') return; }
-      toast('เครื่องนี้แชร์ไม่ได้ ใช้ปุ่มบันทึกรูปแทนนะ', 'info', 2800);
-    }, 'share');
     const openBtn = btn('เปิดเป็นรูป', 'white', () => { if (pics) { drawCert(c, pics); showForLongPress(cv); } }, 'image');
 
     root.append(
       h('div', { class: 'cert-preview' }, cv),
-      h('div', { class: 'row center cert-actions' }, saveBtn, shareBtn, openBtn),
+      h('div', { class: 'row center cert-actions' }, saveBtn, openBtn),
       h('div', { class: 'card' },
         h('h2', { text: 'รูปและชื่อของน้อง' }),
         photoRow,

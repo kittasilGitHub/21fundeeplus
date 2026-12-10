@@ -77,7 +77,8 @@ views.cup03 = {
     let round = 0, slow = 0, done = false;
     const next = async () => {
       if (!life.alive || done) return;
-      await life.wait(round === 0 ? 900 : 700);
+      await life.waitVoice(round === 0 ? 900 : 700);   // the next bottle comes only after the voice has finished
+      if (!life.alive || done) return;
       A.liftT = TIMES[round] + slow;
       A.grab();
       if (round === 0) bubble.set('ปุยฝ้ายจะดูดนมจากขวด แตะแก้วนมให้ทันนะ', true, bear);
@@ -107,7 +108,7 @@ views.cup03 = {
       done = true;
       bear.hop(20); bear.setEyes('happy');
       bubble.set('ดื่มจากแก้วเก่งแล้ว', true, bear);
-      life.timeout(() => finishSheet('cup03', {
+      life.afterVoice(() => finishSheet('cup03', {
         pic: cupIcon('handles', 'sky'), title: 'ทันทุกครั้งเลย!',
         text: 'ต่อไปชวนลูกดื่มนมจากแก้วจริงนะ เลิกขวดนมในช่วงอายุ 12–18 เดือน และไม่ควรเกิน 2 ขวบ',
         facts: [['1', 'ดื่มนมจืดจากแก้วในมื้ออาหาร'], ['0', 'ไม่หลับคาขวดนม ฟันจะได้ไม่ผุ']]
@@ -120,7 +121,7 @@ views.cup03 = {
   exit() { this.bear = null; this.actor = null; this._u = null; }
 };
 
-/* ---------- 3–6: ภารกิจเปลี่ยนแก้ว (three friends, cup or straw) ---------- */
+/* ---------- 3–6: ภารกิจเปลี่ยนแก้ว (three friends, a cup button under each one) ---------- */
 views.cup36 = {
   title: 'ภารกิจเปลี่ยนแก้ว', group: '36', child: true, music: 'day',
   enter(root) {
@@ -130,41 +131,68 @@ views.cup36 = {
     const score = h('div', { class: 'score' });
     for (let i = 0; i < N; i++) score.append(h('i'));
     const card = h('div', { class: 'scene-card bench', style: 'background:#e3f6ff' });
-    const mk = (type, color, label) => h('button', { class: 'cupbtn', type: 'button', 'data-type': type, html: cupIcon(type, color) + `<span>${label}</span>` });
-    const bCup = mk('handles', 'berry', 'แก้วนม'), bStraw = mk('straw', 'leaf', 'หลอดดูด');
-    const hint = h('p', { class: 'hint', text: 'เพื่อนหมีตัวไหนยกขวดนม กดแก้วนมหรือหลอดดูดให้ทัน' });
-    root.append(score, card, h('div', { class: 'cupbtns' }, bCup, bStraw), hint);
-    /* tall cards get two benches, wide cards one long bench */
+    const hint = h('p', { class: 'hint', text: 'เพื่อนหมีตัวไหนยกขวดนม รีบกดแก้วนมใต้ตัวนั้นให้ทัน' });
+    root.append(score, card, hint);
+    /* all three friends sit on one long bench so each one has its own button on the floor below;
+       tall cards show more floor */
     const cr = card.getBoundingClientRect(), tall = cr.height > cr.width * 1.05;
-    const svg = svgEl(tall ? benchScene2() : benchScene(), { class: 'scene', viewBox: tall ? '0 0 400 600' : '0 30 600 430', preserveAspectRatio: 'xMidYMid meet' });
+    const svg = svgEl(benchScene(), { class: 'scene', viewBox: tall ? '0 -40 600 680' : '0 40 600 540', preserveAspectRatio: 'xMidYMid meet' });
     card.append(svg);
     const kinds = ['koko', 'puifai', 'panpan'];
-    const SLOTS = tall ? [[-14, 52, 0.47], [226, 52, 0.47], [106, 320, 0.47]] : [[4, 112, 0.48], [204, 112, 0.48], [404, 112, 0.48]];
+    const SLOTS = [[4, 112, 0.48], [204, 112, 0.48], [404, 112, 0.48]];
+    const BTN_X = [100, 300, 500], BTN_Y = 404, BTN_W = 150;   // scene units
+    const btns = kinds.map(k => h('button', {
+      class: 'cupbtn', type: 'button', 'aria-label': 'แก้วนมของ' + BEARS[k].name,
+      style: 'position:absolute;z-index:2;flex-direction:column;gap:0;padding:2px 4px;min-height:0;border-radius:22px',
+      html: cupIcon('handles', 'berry') + `<span style="font-size:.62em;line-height:1.1">${BEARS[k].name}</span>`
+    }));
+    card.append(...btns);
+    const place = () => {
+      const c = card.getBoundingClientRect(), m = svg.getScreenCTM();
+      if (!m || !c.width) return;
+      const w = BTN_W * m.a;
+      btns.forEach((b, i) => {
+        const [x, y] = svgToClient(svg, BTN_X[i], BTN_Y);
+        Object.assign(b.style, { width: w + 'px', left: (x - c.left - w / 2) + 'px', top: (y - c.top) + 'px', fontSize: Math.max(14, w * 0.2) + 'px' });
+        const ic = b.querySelector('svg'); ic.style.width = ic.style.height = Math.max(34, w * 0.42) + 'px';
+      });
+    };
+    place();
+    life.on(window, 'resize', place);
+    let placeT = 0;
     const actors = this.actors = kinds.map((k, i) => { const b = new Bear(svg.querySelector('.s' + i), k); bearHold(b, null); return bottleActor(b, [SLOTS[i][0], SLOTS[i][1]], SLOTS[i][2], svg); });
     const bubble = makeBubble(card);
     let made = 0, ok = 0, miss = 0, done = false, nextT = 1.2;
-    const speed = () => lerp(2.6, 1.35, Math.min(1, made / (N - 1)));
+    /* fast and slow lifts take turns, and both get quicker as the game goes on */
+    const speed = () => {
+      const k = Math.min(1, made / (N - 1));
+      return made % 2 ? lerp(3.0, 2.1, k) * rand(0.9, 1.1) : lerp(1.9, 1.15, k) * rand(0.9, 1.1);
+    };
     const launch = () => {
       const free = actors.filter(a => a.phase === 'idle');
       if (!free.length || made >= N) return;
       const a = pick(free);
       a.liftT = speed(); a.grab(); made++;
-      if (made === 1) bubble.set('ใครยกขวด กดแก้วนมหรือหลอดดูดเลย', true);
+      if (made === 1) bubble.set('ใครยกขวด รีบกดแก้วนมใต้ตัวนั้นเลย', true);
     };
-    const press = async (type, color, btnEl) => {
+    const press = async (i, type, color, btnEl) => {
       Sound.unlock();
       btnEl.classList.add('held'); life.timeout(() => btnEl.classList.remove('held'), 140);
-      const live = actors.filter(a => a.phase === 'wait' || a.phase === 'lift').sort((p, q) => q.lift - p.lift);
-      if (!live.length) { bubble.set('ยังไม่มีเพื่อนหมียกขวดนะ', true); return; }
-      const a = live[0];
+      const a = actors[i];
+      if (a.phase !== 'wait' && a.phase !== 'lift') {
+        /* this friend has no bottle: no penalty, just point at the right one */
+        const other = actors.some(o => o.phase === 'wait' || o.phase === 'lift');
+        bubble.set(other ? 'ไม่ใช่ตัวนี้ ดูว่าใครยกขวดนะ' : `${BEARS[a.bear.kind].name}ยังไม่ได้ยกขวดนะ`, true);
+        return;
+      }
       ok++;
       $$('i', score)[ok + miss - 1].classList.add('ok');
-      bubble.set(type === 'straw' ? pick(['หลอดดูด เก่งมาก', 'ดูดจากหลอดนะ']) : pick(['แก้วนม เยี่ยมเลย', 'ดื่มจากแก้วนะ']), true);
+      bubble.set(pick(['แก้วนม เยี่ยมเลย', 'ดื่มจากแก้วนะ']), true);
       await a.swap(type, color);
     };
-    bCup.addEventListener('click', () => press('handles', 'berry', bCup));
-    bStraw.addEventListener('click', () => press('straw', 'leaf', bStraw));
+    btns.forEach((b, i) => b.addEventListener('click', () => press(i, 'handles', 'berry', b)));
     this._u = dt => {
+      if ((placeT -= dt) <= 0) { placeT = 0.5; place(); }   // keep the buttons under the friends if the card changes size
       if (done) return;
       for (const a of actors) {
         const r = a.step(dt);
@@ -178,7 +206,7 @@ views.cup36 = {
       const busy = actors.filter(a => a.phase !== 'idle').length;
       if (made < N) {
         nextT -= dt;
-        const allowTwo = made >= 5 && busy === 1 && Math.random() < 0.012;
+        const allowTwo = made >= 2 && busy === 1 && Math.random() < 0.02;
         if ((busy === 0 && nextT <= 0) || allowTwo) { launch(); nextT = rand(0.6, 1.1); }
       } else if (busy === 0 && ok + miss >= N) finish();
     };
@@ -187,11 +215,11 @@ views.cup36 = {
       const stars = ok >= 9 ? 3 : ok >= 6 ? 2 : 1;
       actors.forEach(a => { a.bear.setEyes('happy'); a.bear.hop(16); });
       bubble.set(`เปลี่ยนทัน ${ok} จาก ${N} ครั้ง`, true);
-      life.timeout(() => finishSheet('cup36', {
-        stars, pic: `<svg viewBox="0 0 320 160" style="width:220px;height:110px">${cupIcon('handles', 'berry').replace(/<\/?svg[^>]*>/g, '')}<g transform="translate(160 0)">${cupIcon('straw', 'leaf').replace(/<\/?svg[^>]*>/g, '')}</g></svg>`,
+      life.afterVoice(() => finishSheet('cup36', {
+        stars, pic: cupIcon('handles', 'berry'),
         title: 'ภารกิจเปลี่ยนแก้วสำเร็จ!',
-        text: `เปลี่ยนจากขวดเป็นแก้วหรือหลอดดูดทัน ${ok} จาก ${N} ครั้ง`,
-        facts: [['1', 'ดื่มนมจืดจากแก้วหรือหลอดดูด ไม่ใช้ขวด'], ['2', 'อายุเกิน 2 ขวบแล้วไม่ควรดูดนมจากขวด']]
+        text: `เปลี่ยนจากขวดเป็นแก้วนมทัน ${ok} จาก ${N} ครั้ง`,
+        facts: [['1', 'ดื่มนมจืดจากแก้ว ไม่ใช้ขวด'], ['2', 'อายุเกิน 2 ขวบแล้วไม่ควรดูดนมจากขวด']]
       }), 1300);
     };
     this.debug = () => ({ made, ok, miss, phases: actors.map(a => a.phase), lifts: actors.map(a => a.lift) });

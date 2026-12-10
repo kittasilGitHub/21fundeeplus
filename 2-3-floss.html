@@ -819,6 +819,7 @@ const Sound = {
         const len = Math.floor(ac.sampleRate * 1.5), buf = ac.createBuffer(1, len, ac.sampleRate), d = buf.getChannelData(0);
         for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
         this.noiseBuf = buf;
+        Voice.warm();
       } catch (e) { this.ac = null; return; }
     }
     if (this.ac.state === 'suspended') this.ac.resume().catch(() => { });
@@ -1048,8 +1049,9 @@ document.addEventListener('visibilitychange', () => {
 
 /* Thai voice through the browser's own speech engine; silent if the device has no Thai voice.
    Picks the most natural voice the device has, then sets a cute, gentle tone for that kind of voice. */
-const VOICE_FEMALE = /premwadee|achara|kanya|narisa|female|ผู้หญิง/i;
-const VOICE_MALE = /pattara|niwat|\bmale\b/i;
+/* Edge lists its Thai voices with Thai names (เปรมวดี = female, นิวัฒน์ = male), so match both spellings */
+const VOICE_FEMALE = /premwadee|เปรมวดี|achara|อัจฉรา|kanya|กัญญา|narisa|นริศา|female|ผู้หญิง/i;
+const VOICE_MALE = /pattara|ภัทร|niwat|นิวัฒน์|\bmale\b|ผู้ชาย/i;
 const VOICE_NATURAL = /natural|neural|online|premium|enhanced|siri/i;
 function voiceScore(v) {
   const n = v.name || '';
@@ -1066,12 +1068,11 @@ function voiceScore(v) {
 function voiceTone(v) {
   const n = (v && v.name) || '';
   if (VOICE_MALE.test(n) && !VOICE_FEMALE.test(n)) return { rate: 0.95, pitch: 1.5 };
-  if (VOICE_NATURAL.test(n)) return { rate: 0.96, pitch: 1.2 };
-  return { rate: 0.95, pitch: 1.3 };
+  if (VOICE_NATURAL.test(n)) return { rate: 1.0, pitch: 1.0 };   /* matched to the reference narration (แปรงฟัน_0-3_ปี.mp4): a warm woman's voice around 190 Hz, normal pace */    // e.g. Edge เปรมวดี: a bright, friendly woman's voice at normal pace
+  return { rate: 0.97, pitch: 1.3 };
 }
 /* spoken only (the words on screen stay as written): soft endings that a warm grown-up uses with a small child */
 const VOICE_WARM = [
-  [/(นะ|น่ะ)$/, 'นะจ๊ะ'],
   [/เก่งมาก$/, 'เก่งมากเลยจ้า'],
   [/แล้ว$/, 'แล้วจ้า'],
   [/(ต่อไป|ไปซอกต่อไป)$/, '$1กันเลยจ้า'],
@@ -1119,23 +1120,68 @@ const Voice = {
     pickV();
     try { speechSynthesis.addEventListener('voiceschanged', pickV); } catch (e) { speechSynthesis.onvoiceschanged = pickV; }
   },
-  available() { return !!this.voice; },
+  /* recorded clips: a game can register real voice recordings for its lines (spoken text -> embedded mp3).
+     A line with a clip plays the recording; any other line falls back to the device's Thai voice. */
+  clips: {}, dec: {}, src: null, clipEnd: 0, pending: false,
+  addClips(map) { Object.assign(this.clips, map); },
+  hasClip(text) { return !!this.clips[String(text || '').trim()]; },
+  decode(key) {
+    if (!this.dec[key]) {
+      this.dec[key] = new Promise(res => {
+        try {
+          const bin = atob(this.clips[key].split(',')[1]), u = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+          const p = Sound.ac.decodeAudioData(u.buffer, res, () => res(null));
+          if (p && p.catch) p.catch(() => res(null));
+        } catch (e) { res(null); }
+      });
+    }
+    return this.dec[key];
+  },
+  /* decode every clip ahead of time once the audio engine exists, so the first line plays without delay */
+  warm() { if (Sound.ac) Object.keys(this.clips).forEach(k => this.decode(k)); },
+  stopClip() { if (this.src) { try { this.src.onended = null; this.src.stop(); } catch (e) { /* ignore */ } this.src = null; } this.pending = false; },
+  available() { return !!this.voice || Object.keys(this.clips).length > 0; },
   prime() {
     if (this.primed || !('speechSynthesis' in window)) return;
     this.primed = true;
     try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) { /* ignore */ }
   },
-  /* true while the guide is still talking (or has phrases queued) */
+  /* true while the guide is still talking (a clip, or the device voice with phrases queued) */
   busy() {
-    try { return !!(state.voice && this.voice && (speechSynthesis.speaking || speechSynthesis.pending)); } catch (e) { return false; }
+    if (!state.voice) return false;
+    if (this.pending || (this.src && Sound.ac && Sound.ac.currentTime < this.clipEnd)) return true;
+    try { return !!(this.voice && (speechSynthesis.speaking || speechSynthesis.pending)); } catch (e) { return false; }
   },
   say(text, opts = {}) {
-    if (!state.voice || !this.voice || !text) return false;
+    if (!state.voice || !text) return false;
+    const key = String(text).trim();
+    this.stopClip();
+    try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+    const run = ++this.run;
+    if (this.clips[key] && Sound.ac) {
+      this.pending = true;
+      this.decode(key).then(buf => {
+        if (run !== this.run) return;
+        this.pending = false;
+        if (!buf) { this.speak(text, opts, run); return; }
+        const ac = Sound.ac, s = ac.createBufferSource();
+        s.buffer = buf; s.connect(Sound.master);
+        this.src = s; this.clipEnd = ac.currentTime + buf.duration;
+        Sound.duck(true);
+        s.onended = () => { if (this.src === s) this.src = null; if (run !== this.run) return; Sound.duck(false); if (opts.onend) opts.onend(); };
+        s.start();
+      });
+      return true;
+    }
+    return this.speak(text, opts, run);
+  },
+  /* the device's own Thai voice */
+  speak(text, opts, run) {
+    if (!this.voice) return false;
     try {
-      speechSynthesis.cancel();
       const line = voiceText(text);
       if (!line) return false;
-      const run = ++this.run;
       const u = new SpeechSynthesisUtterance(line);
       u.voice = this.voice; u.lang = this.voice.lang; u.volume = 1;
       u.rate = opts.rate || this.tone.rate; u.pitch = opts.pitch || this.tone.pitch;
@@ -1145,7 +1191,7 @@ const Voice = {
       return true;
     } catch (e) { return false; }
   },
-  stop() { try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ } if (Sound.ac) Sound.duck(false); }
+  stop() { this.stopClip(); this.run++; try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ } if (Sound.ac) Sound.duck(false); }
 };
 /* ---- 15-stage.js ---- */
 /* ================= stage: a canvas that fills a scene card; games draw in their own units ================= */
@@ -2493,7 +2539,7 @@ const GAME_INFO = {
   },
   brush36: {
     title: 'แปรงฟัน 5 ด่าน', short: 'แปรงฟัน', desc: 'นอก ใน บดเคี้ยว ลิ้น',
-    how: ['บีบยาสีฟันเท่าความกว้างของแปรง', 'ถูสั้นๆ ประมาณ 10 ครั้ง แล้วปัดจากเหงือกไปปลายฟัน', 'แปรงให้ครบ ด้านนอก ด้านใน ด้านบดเคี้ยว และลิ้น แล้วบ้วนน้ำออก']
+    how: ['บีบยาสีฟันเท่าความกว้างของแปรง', 'ถูสั้นๆ ในแนวขวาง', 'แปรงให้ครบ ด้านนอก ด้านใน ด้านบดเคี้ยว และลิ้น แล้วคายฟองออก']
   },
   fill36: {
     title: 'ภารกิจอุดฟัน', short: 'อุดฟัน', desc: 'หาฟันผุ แล้วรักษาให้หาย',
@@ -2501,15 +2547,15 @@ const GAME_INFO = {
   },
   floss36: {
     title: 'ไหมขัดฟัน', short: 'ไหมขัดฟัน', desc: 'ทำความสะอาดซอกฟัน',
-    how: ['เลื่อยไหมเบาๆ ผ่านซอกฟัน ห้ามกดลงตรงๆ', 'โอบฟันเป็นรูปตัว C แล้วถูขึ้นลง 2–3 ครั้ง', 'เลื่อยไหมออก แล้วเช็ดไหมก่อนไปซอกต่อไป']
+    how: ['เลื่อยไหมเบาๆ ผ่านซอกฟัน ห้ามกดลงตรงๆ', 'โอบฟันเป็นรูปตัว C แล้วถูขึ้นลง 2–3 ครั้ง', 'เลื่อยไหมออกเบาๆ แล้วไปซอกต่อไป']
   },
   food36: {
     title: 'จัดจานฟันดี', short: 'เลือกอาหาร', desc: 'ควรกิน หรือ ไม่ควรกิน',
     how: ['ดูอาหารบนจานทีละอย่าง', 'ลากหรือแตะใส่ช่อง ควรกิน หรือ ไม่ควรกิน']
   },
   cup36: {
-    title: 'ภารกิจเปลี่ยนแก้ว', short: 'เลิกขวดนม', desc: 'กดแก้วนมหรือหลอดดูด',
-    how: ['ดูว่าเพื่อนหมีตัวไหนยกขวดนม', 'รีบกดแก้วนมหรือหลอดดูดให้ทัน']
+    title: 'ภารกิจเปลี่ยนแก้ว', short: 'เลิกขวดนม', desc: 'กดแก้วนมให้ทัน',
+    how: ['ดูว่าเพื่อนหมีตัวไหนยกขวดนม', 'รีบกดแก้วนมให้ทัน']
   }
 };
 /* หัวข้อในคู่มือผู้ปกครองที่ตรงกับแต่ละเกม (ลำดับใน GUIDE_03 / GUIDE_36) จะขึ้นเป็นหัวข้อแรก */
@@ -2615,6 +2661,13 @@ const REFS = [
 /* ---- 40-home.js ---- */
 /* ================= game cover (one game per page), list of links (index.html), settings ================= */
 
+/* a photo of the real thing (e.g. a floss pick) under the steps, so children know what to use for real */
+function realPhoto(ph) {
+  return h('figure', { class: 'real-photo', style: 'margin:12px 0 0;display:flex;align-items:center;gap:12px;align-self:stretch;background:#fff;border:3px solid ' + INK + ';border-radius:18px;padding:8px 12px' },
+    h('img', { src: ph.src, alt: ph.cap, draggable: 'false', style: 'height:110px;width:auto;flex:none' }),
+    h('figcaption', { style: 'text-align:left;font-weight:600;line-height:1.4' }, h('span', { text: ph.cap }), ph.note ? h('small', { class: 'muted', style: 'display:block;font-weight:400', text: ph.note }) : null));
+}
+
 /* ---------- cover: the first screen of a game page ---------- */
 views.cover = {
   title: BRAND, music: 'day',
@@ -2628,7 +2681,8 @@ views.cover = {
           h('span', { class: 'tag' + (GROUP === '36' ? ' mint' : ''), text: `${grp.name} ${grp.label}` }),
           h('h1', { text: info.title }),
           h('p', { class: 'muted', text: grp.who }),
-          h('ol', { class: 'steps-list' }, info.how.map(t => h('li', {}, h('span', { text: t })))))),
+          h('ol', { class: 'steps-list' }, info.how.map(t => h('li', {}, h('span', { text: t })))),
+          info.photo ? realPhoto(info.photo) : null)),
       put(h('div', { class: 'cover-side' }),
         btn('เริ่มเล่น', 'big-act', () => go(id), 'play'),
         h('div', { class: 'links' },
@@ -2885,7 +2939,10 @@ function strokeTracker() {
 
 /* ---- 70-floss.js ---- */
 /* ================= 3–6: ไหมขัดฟัน (4 ขั้นตามเอกสาร v3)
-   1 เลื่อยผ่านจุดสัมผัสเบาๆ (กดลงตรงๆ จะบาดเหงือก) 2 โอบตัว C 3 ขึ้น-ลง 2–3 ครั้งทีละซี่ 4 เลื่อยออกแล้วเช็ดไหม ================= */
+   1 เลื่อยผ่านจุดสัมผัสเบาๆ (กดลงตรงๆ จะบาดเหงือก) 2 โอบตัว C 3 ขึ้น-ลง 2–3 ครั้งทีละซี่ 4 เลื่อยออก แล้วไปซอกต่อไป (no wiping step) ================= */
+/* the real floss pick shown on the cover (photo supplied by the project owner) */
+GAME_INFO.floss36.photo = { src: 'data:image/png;base64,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', cap: 'ไหมขัดฟันแบบมีด้ามจับ (ของจริง)', note: 'ผู้ปกครองช่วยใช้ให้ลูกได้นะ' };
+
 function flossDiagram(step) {
   const ink2 = INK, mint = '#35d6bd';
   const teeth = `<rect x="14" y="16" width="44" height="48" rx="16" fill="#fff" stroke="${ink2}" stroke-width="3"/><rect x="62" y="16" width="44" height="48" rx="16" fill="#fff" stroke="${ink2}" stroke-width="3"/>`;
@@ -2907,9 +2964,8 @@ views.floss36 = {
     const card = h('div', { class: 'scene-card stage-card' });
     const bubble = makeBubble(card);
     const task = taskBox();
-    const act = h('button', { class: 'btn big-act', type: 'button', style: 'display:none' });
     const hint = h('p', { class: 'hint' });
-    root.append(gapsEl, lv.el, card, task.el, act, hint);
+    root.append(gapsEl, lv.el, card, task.el, hint);
 
     /* ---- geometry: two molars touching at (500, CY); the right tooth is the mirror image ---- */
     const SA = 0.78;
@@ -2934,7 +2990,7 @@ views.floss36 = {
     life.onKill(() => { stage.destroy(); Sound.stopLoops(); });
 
     let gi = 0, flip = false, step = 'saw', fy = CY - 60, fx = 500, wrapK = 0, wrapSide = 0, snaps = 0, ouchT = 0, mood = 'calm';
-    let plaque = { A: 1, B: 1 }, food = 1, cycles = { A: 0, B: 0 }, reachedBottom = false, flossDirt = 0, tissue = 0, sawT = 0, finished = false;
+    let plaque = { A: 1, B: 1 }, food = 1, cycles = { A: 0, B: 0 }, reachedBottom = false, flossDirt = 0, sawT = 0, finished = false;
     let drag = null;
     const tr = strokeTracker();
     const say = (t, sec = 3.2) => { bubble.set(t, true); life.timeout(() => { if (bubble.el.textContent === t) bubble.hide(); }, sec * 1000); };
@@ -2946,9 +3002,8 @@ views.floss36 = {
 
     function setStep(s) {
       step = s;
-      const idx = { saw: 0, wrapA: 1, cleanA: 2, wrapB: 1, cleanB: 2, out: 3, wipe: 3, done: 4 }[s];
+      const idx = { saw: 0, wrapA: 1, cleanA: 2, wrapB: 1, cleanB: 2, out: 3, done: 4 }[s];
       lv.set(idx);
-      act.style.display = s === 'wipe' ? '' : 'none';
       const G = GAPS[gi];
       if (s === 'saw') {
         task.set(flossDiagram(0), 'ขั้นที่ 1: เลื่อยผ่านจุดสัมผัสเบาๆ', 'ลากนิ้วไปมาซ้าย-ขวา ไหมจะค่อยๆ ผ่านจุดที่ฟันชิดกันลงไป ห้ามกดลงตรงๆ');
@@ -2967,15 +3022,11 @@ views.floss36 = {
       } else if (s === 'out') {
         task.set(flossDiagram(0), 'ขั้นที่ 4: เลื่อยไหมออกเบาๆ', 'ลากนิ้วไปมาซ้าย-ขวา ไหมจะค่อยๆ ขึ้นมาจากซอกฟัน');
         say('เลื่อยเบาๆ ดึงไหมออกมานะ');
-      } else if (s === 'wipe') {
-        task.set(flossDiagram(3), 'ขั้นที่ 4: เช็ดคราบที่ติดเส้นไหม', 'เช็ดด้วยกระดาษทิชชู หรือล้างน้ำสะอาด ก่อนไปซอกถัดไป');
-        act.innerHTML = '<span>เช็ดไหมด้วยทิชชู</span>'; act.className = 'btn mint big-act';
-        say('เช็ดเส้นไหมให้สะอาดก่อนนะ');
       }
     }
     function startGap(i) {
       gi = i; flip = GAPS[i].flip;
-      fy = CY - 60; fx = 500; wrapK = 0; wrapSide = 0; plaque = { A: 1, B: 1 }; food = 1; cycles = { A: 0, B: 0 }; reachedBottom = false; flossDirt = 0; tissue = 0;
+      fy = CY - 60; fx = 500; wrapK = 0; wrapSide = 0; plaque = { A: 1, B: 1 }; food = 1; cycles = { A: 0, B: 0 }; reachedBottom = false; flossDirt = 0;
       plqA = plq(-1); plqB = plq(1); mood = 'calm'; tr.reset();
       stage.setView(250, flip ? 260 : 180, 500, 360);
       setStep('saw');
@@ -2998,7 +3049,7 @@ views.floss36 = {
           const [, hx, hy] = drag.hist[0];
           if (fy < CY + 4 && sy - hy > 46 && Math.abs(sx - hx) < 26) return snap();
           if (r === 1) { sawT = 0.25; fy += fy < CY - 12 ? 8 : 5; SFX.scrub(); if (fy >= CY + 6) passed(); }
-        } else if (r === 1) { sawT = 0.25; fy -= 10; SFX.scrub(); if (fy <= CY - 46) { fy = CY - 60; setStep('wipe'); SFX.good(); } }
+        } else if (r === 1) { sawT = 0.25; fy -= 10; SFX.scrub(); if (fy <= CY - 46) { fy = CY - 60; gapDone(); } }
       } else if (step === 'wrapA' || step === 'wrapB') {
         const dx = sx - drag.x0, want = step === 'wrapA' ? -1 : 1;
         wrapK = clamp(dx * want / 46, 0, 1);
@@ -3035,20 +3086,15 @@ views.floss36 = {
       say('โอ๊ย! อย่ากดไหมลงตรงๆ เหงือกจะบาด ค่อยๆ เลื่อยไปมานะ', 3.6);
       life.timeout(() => { tween(0.4, k => { fy = lerp(PAPY + 6, CY - 60, k); }, ease.inOut).then(() => { if (life.alive) { mood = 'calm'; setStep('saw'); } }); }, 900);
     }
-    act.addEventListener('click', async () => {
-      if (step !== 'wipe') return;
-      Sound.unlock(); SFX.wipe();
-      step = 'wiping'; act.disabled = true;
-      await tween(0.6, k => { tissue = k; flossDirt = (1 - k) * flossDirt; }, ease.inOut);
-      if (!life.alive) return;
-      act.disabled = false;
+    /* the floss is out: this gap is done, straight on to the next one */
+    async function gapDone() {
+      step = 'between'; Sound.stopLoop('floss'); SFX.good(); SFX.sparkle();
       $$('i', gapsEl)[gi].classList.add('ok');
-      SFX.sparkle();
-      if (gi + 1 < GAPS.length) { say('ซอกนี้สะอาดแล้ว ไปซอกต่อไป'); await life.waitVoice(1100); startGap(gi + 1); }
+      if (gi + 1 < GAPS.length) { say('ซอกนี้สะอาดแล้ว ไปซอกต่อไป'); await life.waitVoice(1100); if (life.alive) startGap(gi + 1); }
       else finish();
-    });
+    }
     function finish() {
-      finished = true; lv.set(4); act.style.display = 'none'; mood = 'happy';
+      finished = true; lv.set(4); mood = 'happy';
       say('ซอกฟันสะอาดครบทุกซอกแล้ว');
       const stars = snaps === 0 ? 3 : snaps <= 2 ? 2 : 1;
       life.afterVoice(() => finishSheet('floss36', {
@@ -3156,13 +3202,6 @@ views.floss36 = {
         c.restore();
       }
       drawFlosser(c, at);
-      if (tissue > 0) {
-        const tx = 500 + 160, ty = CY - 150 + Math.sin(tissue * Math.PI) * -20;
-        c.save(); c.globalAlpha = Math.min(1, tissue * 3) * (tissue > 0.85 ? (1 - tissue) / 0.15 : 1);
-        c.beginPath(); c.moveTo(tx - 70, ty - 40); c.lineTo(tx + 70, ty - 50); c.lineTo(tx + 80, ty + 46); c.lineTo(tx - 76, ty + 50); c.closePath(); fillInk(c, '#ffffff', 5);
-        c.fillStyle = '#8a5a2b'; c.beginPath(); c.arc(tx - 10, ty + 6, 6, 0, Math.PI * 2); c.fill(); c.fillStyle = '#6cbf3c'; c.beginPath(); c.arc(tx + 12, ty, 5, 0, Math.PI * 2); c.fill();
-        c.restore();
-      }
       c.restore();
       const fm = mood === 'ouch' ? 'ouch' : (plaque.A <= 0 && step !== 'saw' ? 'happy' : mood);
       const [lx, ly] = faceAt(-1), [rx, ry] = faceAt(1);
@@ -3189,7 +3228,6 @@ views.floss36 = {
   update(dt) { if (this._u) this._u(dt); },
   exit() { this._u = null; }
 };
-
 /* ---- 85-guide.js ---- */
 /* ================= คู่มือผู้ปกครอง ================= */
 views.guide = {

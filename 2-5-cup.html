@@ -819,6 +819,7 @@ const Sound = {
         const len = Math.floor(ac.sampleRate * 1.5), buf = ac.createBuffer(1, len, ac.sampleRate), d = buf.getChannelData(0);
         for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
         this.noiseBuf = buf;
+        Voice.warm();
       } catch (e) { this.ac = null; return; }
     }
     if (this.ac.state === 'suspended') this.ac.resume().catch(() => { });
@@ -1048,8 +1049,9 @@ document.addEventListener('visibilitychange', () => {
 
 /* Thai voice through the browser's own speech engine; silent if the device has no Thai voice.
    Picks the most natural voice the device has, then sets a cute, gentle tone for that kind of voice. */
-const VOICE_FEMALE = /premwadee|achara|kanya|narisa|female|ผู้หญิง/i;
-const VOICE_MALE = /pattara|niwat|\bmale\b/i;
+/* Edge lists its Thai voices with Thai names (เปรมวดี = female, นิวัฒน์ = male), so match both spellings */
+const VOICE_FEMALE = /premwadee|เปรมวดี|achara|อัจฉรา|kanya|กัญญา|narisa|นริศา|female|ผู้หญิง/i;
+const VOICE_MALE = /pattara|ภัทร|niwat|นิวัฒน์|\bmale\b|ผู้ชาย/i;
 const VOICE_NATURAL = /natural|neural|online|premium|enhanced|siri/i;
 function voiceScore(v) {
   const n = v.name || '';
@@ -1066,12 +1068,11 @@ function voiceScore(v) {
 function voiceTone(v) {
   const n = (v && v.name) || '';
   if (VOICE_MALE.test(n) && !VOICE_FEMALE.test(n)) return { rate: 0.95, pitch: 1.5 };
-  if (VOICE_NATURAL.test(n)) return { rate: 0.96, pitch: 1.2 };
-  return { rate: 0.95, pitch: 1.3 };
+  if (VOICE_NATURAL.test(n)) return { rate: 1.0, pitch: 1.0 };   /* matched to the reference narration (แปรงฟัน_0-3_ปี.mp4): a warm woman's voice around 190 Hz, normal pace */    // e.g. Edge เปรมวดี: a bright, friendly woman's voice at normal pace
+  return { rate: 0.97, pitch: 1.3 };
 }
 /* spoken only (the words on screen stay as written): soft endings that a warm grown-up uses with a small child */
 const VOICE_WARM = [
-  [/(นะ|น่ะ)$/, 'นะจ๊ะ'],
   [/เก่งมาก$/, 'เก่งมากเลยจ้า'],
   [/แล้ว$/, 'แล้วจ้า'],
   [/(ต่อไป|ไปซอกต่อไป)$/, '$1กันเลยจ้า'],
@@ -1119,23 +1120,68 @@ const Voice = {
     pickV();
     try { speechSynthesis.addEventListener('voiceschanged', pickV); } catch (e) { speechSynthesis.onvoiceschanged = pickV; }
   },
-  available() { return !!this.voice; },
+  /* recorded clips: a game can register real voice recordings for its lines (spoken text -> embedded mp3).
+     A line with a clip plays the recording; any other line falls back to the device's Thai voice. */
+  clips: {}, dec: {}, src: null, clipEnd: 0, pending: false,
+  addClips(map) { Object.assign(this.clips, map); },
+  hasClip(text) { return !!this.clips[String(text || '').trim()]; },
+  decode(key) {
+    if (!this.dec[key]) {
+      this.dec[key] = new Promise(res => {
+        try {
+          const bin = atob(this.clips[key].split(',')[1]), u = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+          const p = Sound.ac.decodeAudioData(u.buffer, res, () => res(null));
+          if (p && p.catch) p.catch(() => res(null));
+        } catch (e) { res(null); }
+      });
+    }
+    return this.dec[key];
+  },
+  /* decode every clip ahead of time once the audio engine exists, so the first line plays without delay */
+  warm() { if (Sound.ac) Object.keys(this.clips).forEach(k => this.decode(k)); },
+  stopClip() { if (this.src) { try { this.src.onended = null; this.src.stop(); } catch (e) { /* ignore */ } this.src = null; } this.pending = false; },
+  available() { return !!this.voice || Object.keys(this.clips).length > 0; },
   prime() {
     if (this.primed || !('speechSynthesis' in window)) return;
     this.primed = true;
     try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) { /* ignore */ }
   },
-  /* true while the guide is still talking (or has phrases queued) */
+  /* true while the guide is still talking (a clip, or the device voice with phrases queued) */
   busy() {
-    try { return !!(state.voice && this.voice && (speechSynthesis.speaking || speechSynthesis.pending)); } catch (e) { return false; }
+    if (!state.voice) return false;
+    if (this.pending || (this.src && Sound.ac && Sound.ac.currentTime < this.clipEnd)) return true;
+    try { return !!(this.voice && (speechSynthesis.speaking || speechSynthesis.pending)); } catch (e) { return false; }
   },
   say(text, opts = {}) {
-    if (!state.voice || !this.voice || !text) return false;
+    if (!state.voice || !text) return false;
+    const key = String(text).trim();
+    this.stopClip();
+    try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+    const run = ++this.run;
+    if (this.clips[key] && Sound.ac) {
+      this.pending = true;
+      this.decode(key).then(buf => {
+        if (run !== this.run) return;
+        this.pending = false;
+        if (!buf) { this.speak(text, opts, run); return; }
+        const ac = Sound.ac, s = ac.createBufferSource();
+        s.buffer = buf; s.connect(Sound.master);
+        this.src = s; this.clipEnd = ac.currentTime + buf.duration;
+        Sound.duck(true);
+        s.onended = () => { if (this.src === s) this.src = null; if (run !== this.run) return; Sound.duck(false); if (opts.onend) opts.onend(); };
+        s.start();
+      });
+      return true;
+    }
+    return this.speak(text, opts, run);
+  },
+  /* the device's own Thai voice */
+  speak(text, opts, run) {
+    if (!this.voice) return false;
     try {
-      speechSynthesis.cancel();
       const line = voiceText(text);
       if (!line) return false;
-      const run = ++this.run;
       const u = new SpeechSynthesisUtterance(line);
       u.voice = this.voice; u.lang = this.voice.lang; u.volume = 1;
       u.rate = opts.rate || this.tone.rate; u.pitch = opts.pitch || this.tone.pitch;
@@ -1145,7 +1191,7 @@ const Voice = {
       return true;
     } catch (e) { return false; }
   },
-  stop() { try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ } if (Sound.ac) Sound.duck(false); }
+  stop() { this.stopClip(); this.run++; try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) { /* ignore */ } if (Sound.ac) Sound.duck(false); }
 };
 /* ---- 15-stage.js ---- */
 /* ================= stage: a canvas that fills a scene card; games draw in their own units ================= */
@@ -1667,7 +1713,7 @@ const GAME_INFO = {
   },
   brush36: {
     title: 'แปรงฟัน 5 ด่าน', short: 'แปรงฟัน', desc: 'นอก ใน บดเคี้ยว ลิ้น',
-    how: ['บีบยาสีฟันเท่าความกว้างของแปรง', 'ถูสั้นๆ ประมาณ 10 ครั้ง แล้วปัดจากเหงือกไปปลายฟัน', 'แปรงให้ครบ ด้านนอก ด้านใน ด้านบดเคี้ยว และลิ้น แล้วบ้วนน้ำออก']
+    how: ['บีบยาสีฟันเท่าความกว้างของแปรง', 'ถูสั้นๆ ในแนวขวาง', 'แปรงให้ครบ ด้านนอก ด้านใน ด้านบดเคี้ยว และลิ้น แล้วคายฟองออก']
   },
   fill36: {
     title: 'ภารกิจอุดฟัน', short: 'อุดฟัน', desc: 'หาฟันผุ แล้วรักษาให้หาย',
@@ -1675,15 +1721,15 @@ const GAME_INFO = {
   },
   floss36: {
     title: 'ไหมขัดฟัน', short: 'ไหมขัดฟัน', desc: 'ทำความสะอาดซอกฟัน',
-    how: ['เลื่อยไหมเบาๆ ผ่านซอกฟัน ห้ามกดลงตรงๆ', 'โอบฟันเป็นรูปตัว C แล้วถูขึ้นลง 2–3 ครั้ง', 'เลื่อยไหมออก แล้วเช็ดไหมก่อนไปซอกต่อไป']
+    how: ['เลื่อยไหมเบาๆ ผ่านซอกฟัน ห้ามกดลงตรงๆ', 'โอบฟันเป็นรูปตัว C แล้วถูขึ้นลง 2–3 ครั้ง', 'เลื่อยไหมออกเบาๆ แล้วไปซอกต่อไป']
   },
   food36: {
     title: 'จัดจานฟันดี', short: 'เลือกอาหาร', desc: 'ควรกิน หรือ ไม่ควรกิน',
     how: ['ดูอาหารบนจานทีละอย่าง', 'ลากหรือแตะใส่ช่อง ควรกิน หรือ ไม่ควรกิน']
   },
   cup36: {
-    title: 'ภารกิจเปลี่ยนแก้ว', short: 'เลิกขวดนม', desc: 'กดแก้วนมหรือหลอดดูด',
-    how: ['ดูว่าเพื่อนหมีตัวไหนยกขวดนม', 'รีบกดแก้วนมหรือหลอดดูดให้ทัน']
+    title: 'ภารกิจเปลี่ยนแก้ว', short: 'เลิกขวดนม', desc: 'กดแก้วนมให้ทัน',
+    how: ['ดูว่าเพื่อนหมีตัวไหนยกขวดนม', 'รีบกดแก้วนมให้ทัน']
   }
 };
 /* หัวข้อในคู่มือผู้ปกครองที่ตรงกับแต่ละเกม (ลำดับใน GUIDE_03 / GUIDE_36) จะขึ้นเป็นหัวข้อแรก */
@@ -1946,7 +1992,8 @@ views.cup03 = {
     let round = 0, slow = 0, done = false;
     const next = async () => {
       if (!life.alive || done) return;
-      await life.wait(round === 0 ? 900 : 700);
+      await life.waitVoice(round === 0 ? 900 : 700);   // the next bottle comes only after the voice has finished
+      if (!life.alive || done) return;
       A.liftT = TIMES[round] + slow;
       A.grab();
       if (round === 0) bubble.set('ปุยฝ้ายจะดูดนมจากขวด แตะแก้วนมให้ทันนะ', true, bear);
@@ -1976,7 +2023,7 @@ views.cup03 = {
       done = true;
       bear.hop(20); bear.setEyes('happy');
       bubble.set('ดื่มจากแก้วเก่งแล้ว', true, bear);
-      life.timeout(() => finishSheet('cup03', {
+      life.afterVoice(() => finishSheet('cup03', {
         pic: cupIcon('handles', 'sky'), title: 'ทันทุกครั้งเลย!',
         text: 'ต่อไปชวนลูกดื่มนมจากแก้วจริงนะ เลิกขวดนมในช่วงอายุ 12–18 เดือน และไม่ควรเกิน 2 ขวบ',
         facts: [['1', 'ดื่มนมจืดจากแก้วในมื้ออาหาร'], ['0', 'ไม่หลับคาขวดนม ฟันจะได้ไม่ผุ']]
@@ -1989,7 +2036,7 @@ views.cup03 = {
   exit() { this.bear = null; this.actor = null; this._u = null; }
 };
 
-/* ---------- 3–6: ภารกิจเปลี่ยนแก้ว (three friends, cup or straw) ---------- */
+/* ---------- 3–6: ภารกิจเปลี่ยนแก้ว (three friends, a cup button under each one) ---------- */
 views.cup36 = {
   title: 'ภารกิจเปลี่ยนแก้ว', group: '36', child: true, music: 'day',
   enter(root) {
@@ -1999,41 +2046,68 @@ views.cup36 = {
     const score = h('div', { class: 'score' });
     for (let i = 0; i < N; i++) score.append(h('i'));
     const card = h('div', { class: 'scene-card bench', style: 'background:#e3f6ff' });
-    const mk = (type, color, label) => h('button', { class: 'cupbtn', type: 'button', 'data-type': type, html: cupIcon(type, color) + `<span>${label}</span>` });
-    const bCup = mk('handles', 'berry', 'แก้วนม'), bStraw = mk('straw', 'leaf', 'หลอดดูด');
-    const hint = h('p', { class: 'hint', text: 'เพื่อนหมีตัวไหนยกขวดนม กดแก้วนมหรือหลอดดูดให้ทัน' });
-    root.append(score, card, h('div', { class: 'cupbtns' }, bCup, bStraw), hint);
-    /* tall cards get two benches, wide cards one long bench */
+    const hint = h('p', { class: 'hint', text: 'เพื่อนหมีตัวไหนยกขวดนม รีบกดแก้วนมใต้ตัวนั้นให้ทัน' });
+    root.append(score, card, hint);
+    /* all three friends sit on one long bench so each one has its own button on the floor below;
+       tall cards show more floor */
     const cr = card.getBoundingClientRect(), tall = cr.height > cr.width * 1.05;
-    const svg = svgEl(tall ? benchScene2() : benchScene(), { class: 'scene', viewBox: tall ? '0 0 400 600' : '0 30 600 430', preserveAspectRatio: 'xMidYMid meet' });
+    const svg = svgEl(benchScene(), { class: 'scene', viewBox: tall ? '0 -40 600 680' : '0 40 600 540', preserveAspectRatio: 'xMidYMid meet' });
     card.append(svg);
     const kinds = ['koko', 'puifai', 'panpan'];
-    const SLOTS = tall ? [[-14, 52, 0.47], [226, 52, 0.47], [106, 320, 0.47]] : [[4, 112, 0.48], [204, 112, 0.48], [404, 112, 0.48]];
+    const SLOTS = [[4, 112, 0.48], [204, 112, 0.48], [404, 112, 0.48]];
+    const BTN_X = [100, 300, 500], BTN_Y = 404, BTN_W = 150;   // scene units
+    const btns = kinds.map(k => h('button', {
+      class: 'cupbtn', type: 'button', 'aria-label': 'แก้วนมของ' + BEARS[k].name,
+      style: 'position:absolute;z-index:2;flex-direction:column;gap:0;padding:2px 4px;min-height:0;border-radius:22px',
+      html: cupIcon('handles', 'berry') + `<span style="font-size:.62em;line-height:1.1">${BEARS[k].name}</span>`
+    }));
+    card.append(...btns);
+    const place = () => {
+      const c = card.getBoundingClientRect(), m = svg.getScreenCTM();
+      if (!m || !c.width) return;
+      const w = BTN_W * m.a;
+      btns.forEach((b, i) => {
+        const [x, y] = svgToClient(svg, BTN_X[i], BTN_Y);
+        Object.assign(b.style, { width: w + 'px', left: (x - c.left - w / 2) + 'px', top: (y - c.top) + 'px', fontSize: Math.max(14, w * 0.2) + 'px' });
+        const ic = b.querySelector('svg'); ic.style.width = ic.style.height = Math.max(34, w * 0.42) + 'px';
+      });
+    };
+    place();
+    life.on(window, 'resize', place);
+    let placeT = 0;
     const actors = this.actors = kinds.map((k, i) => { const b = new Bear(svg.querySelector('.s' + i), k); bearHold(b, null); return bottleActor(b, [SLOTS[i][0], SLOTS[i][1]], SLOTS[i][2], svg); });
     const bubble = makeBubble(card);
     let made = 0, ok = 0, miss = 0, done = false, nextT = 1.2;
-    const speed = () => lerp(2.6, 1.35, Math.min(1, made / (N - 1)));
+    /* fast and slow lifts take turns, and both get quicker as the game goes on */
+    const speed = () => {
+      const k = Math.min(1, made / (N - 1));
+      return made % 2 ? lerp(3.0, 2.1, k) * rand(0.9, 1.1) : lerp(1.9, 1.15, k) * rand(0.9, 1.1);
+    };
     const launch = () => {
       const free = actors.filter(a => a.phase === 'idle');
       if (!free.length || made >= N) return;
       const a = pick(free);
       a.liftT = speed(); a.grab(); made++;
-      if (made === 1) bubble.set('ใครยกขวด กดแก้วนมหรือหลอดดูดเลย', true);
+      if (made === 1) bubble.set('ใครยกขวด รีบกดแก้วนมใต้ตัวนั้นเลย', true);
     };
-    const press = async (type, color, btnEl) => {
+    const press = async (i, type, color, btnEl) => {
       Sound.unlock();
       btnEl.classList.add('held'); life.timeout(() => btnEl.classList.remove('held'), 140);
-      const live = actors.filter(a => a.phase === 'wait' || a.phase === 'lift').sort((p, q) => q.lift - p.lift);
-      if (!live.length) { bubble.set('ยังไม่มีเพื่อนหมียกขวดนะ', true); return; }
-      const a = live[0];
+      const a = actors[i];
+      if (a.phase !== 'wait' && a.phase !== 'lift') {
+        /* this friend has no bottle: no penalty, just point at the right one */
+        const other = actors.some(o => o.phase === 'wait' || o.phase === 'lift');
+        bubble.set(other ? 'ไม่ใช่ตัวนี้ ดูว่าใครยกขวดนะ' : `${BEARS[a.bear.kind].name}ยังไม่ได้ยกขวดนะ`, true);
+        return;
+      }
       ok++;
       $$('i', score)[ok + miss - 1].classList.add('ok');
-      bubble.set(type === 'straw' ? pick(['หลอดดูด เก่งมาก', 'ดูดจากหลอดนะ']) : pick(['แก้วนม เยี่ยมเลย', 'ดื่มจากแก้วนะ']), true);
+      bubble.set(pick(['แก้วนม เยี่ยมเลย', 'ดื่มจากแก้วนะ']), true);
       await a.swap(type, color);
     };
-    bCup.addEventListener('click', () => press('handles', 'berry', bCup));
-    bStraw.addEventListener('click', () => press('straw', 'leaf', bStraw));
+    btns.forEach((b, i) => b.addEventListener('click', () => press(i, 'handles', 'berry', b)));
     this._u = dt => {
+      if ((placeT -= dt) <= 0) { placeT = 0.5; place(); }   // keep the buttons under the friends if the card changes size
       if (done) return;
       for (const a of actors) {
         const r = a.step(dt);
@@ -2047,7 +2121,7 @@ views.cup36 = {
       const busy = actors.filter(a => a.phase !== 'idle').length;
       if (made < N) {
         nextT -= dt;
-        const allowTwo = made >= 5 && busy === 1 && Math.random() < 0.012;
+        const allowTwo = made >= 2 && busy === 1 && Math.random() < 0.02;
         if ((busy === 0 && nextT <= 0) || allowTwo) { launch(); nextT = rand(0.6, 1.1); }
       } else if (busy === 0 && ok + miss >= N) finish();
     };
@@ -2056,11 +2130,11 @@ views.cup36 = {
       const stars = ok >= 9 ? 3 : ok >= 6 ? 2 : 1;
       actors.forEach(a => { a.bear.setEyes('happy'); a.bear.hop(16); });
       bubble.set(`เปลี่ยนทัน ${ok} จาก ${N} ครั้ง`, true);
-      life.timeout(() => finishSheet('cup36', {
-        stars, pic: `<svg viewBox="0 0 320 160" style="width:220px;height:110px">${cupIcon('handles', 'berry').replace(/<\/?svg[^>]*>/g, '')}<g transform="translate(160 0)">${cupIcon('straw', 'leaf').replace(/<\/?svg[^>]*>/g, '')}</g></svg>`,
+      life.afterVoice(() => finishSheet('cup36', {
+        stars, pic: cupIcon('handles', 'berry'),
         title: 'ภารกิจเปลี่ยนแก้วสำเร็จ!',
-        text: `เปลี่ยนจากขวดเป็นแก้วหรือหลอดดูดทัน ${ok} จาก ${N} ครั้ง`,
-        facts: [['1', 'ดื่มนมจืดจากแก้วหรือหลอดดูด ไม่ใช้ขวด'], ['2', 'อายุเกิน 2 ขวบแล้วไม่ควรดูดนมจากขวด']]
+        text: `เปลี่ยนจากขวดเป็นแก้วนมทัน ${ok} จาก ${N} ครั้ง`,
+        facts: [['1', 'ดื่มนมจืดจากแก้ว ไม่ใช้ขวด'], ['2', 'อายุเกิน 2 ขวบแล้วไม่ควรดูดนมจากขวด']]
       }), 1300);
     };
     this.debug = () => ({ made, ok, miss, phases: actors.map(a => a.phase), lifts: actors.map(a => a.lift) });
@@ -2068,7 +2142,6 @@ views.cup36 = {
   update(dt) { if (this._u) this._u(dt); if (this.actors) this.actors.forEach(a => a.bear.update(dt)); },
   exit() { this.actors = null; this._u = null; }
 };
-
 /* ---- 85-guide.js ---- */
 /* ================= คู่มือผู้ปกครอง ================= */
 views.guide = {

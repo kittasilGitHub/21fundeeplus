@@ -63,7 +63,7 @@ views.food03 = {
       bubble.set(f.say, true, bear);
       $$('i', score)[round].classList.add('ok');
       round++;
-      await life.wait(1900);
+      await life.waitVoice(1900);   // let the voice finish what the bear says about the food
       bear.setMouth('smile'); bear.setEyes('open');
       if (round >= N) return finish();
       busy = false; draw();
@@ -71,7 +71,7 @@ views.food03 = {
     const finish = () => {
       bear.hop(20); bear.setEyes('happy');
       bubble.set('อิ่มแล้ว ฟันแข็งแรงด้วย ขอบคุณนะ', true, bear);
-      life.timeout(() => finishSheet('food03', {
+      life.afterVoice(() => finishSheet('food03', {
         pic: `<div class="row center" style="gap:2px">${GOOD_FOODS.map(f => `<img src="${foodIcon(f.id)}" alt="${f.name}" style="width:44px;height:44px">`).join('')}</div>`,
         title: 'ปุยฝ้ายอิ่มแล้ว!',
         text: 'อาหารที่ควรกิน: นมจืด ไข่ต้ม ฟักทอง กล้วย แตงโม บร็อคโคลี่ อะโวคาโด ส่วนน้ำอัดลม ลูกอม ช็อกโกแลต คุกกี้ โดนัท ไอศกรีม ไม่ควรกิน'
@@ -85,6 +85,25 @@ views.food03 = {
   update(dt) { if (this.bear) this.bear.update(dt); },
   exit() { this.bear = null; }
 };
+
+/* the tooth buddy on the table: happy when the child sorts a food right, sad when it is wrong */
+function toothMoodSVG(mood) {
+  const ink = C.ink;
+  const body = `<path d="M-72 -50C-76 -104 -26 -112 0 -88C26 -112 76 -104 72 -50C70 -10 64 30 50 70C42 96 22 100 18 78C14 56 8 44 0 44C-8 44 -14 56 -18 78C-22 100 -42 96 -50 70C-64 30 -70 -10 -72 -50Z" fill="${mood === 'sad' ? '#f3efe6' : '#fff'}" stroke="${ink}" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M-50 -66Q-58 -40 -52 -18" fill="none" stroke="#e8f4ff" stroke-width="9" stroke-linecap="round"/>`;
+  if (mood === 'happy') return body + `
+  <ellipse cx="-46" cy="-8" rx="13" ry="8" fill="#ff8fab"/><ellipse cx="46" cy="-8" rx="13" ry="8" fill="#ff8fab"/>
+  <path d="M-38 -32Q-26 -46 -14 -32M14 -32Q26 -46 38 -32" fill="none" stroke="${ink}" stroke-width="7" stroke-linecap="round"/>
+  <path d="M-26 -16Q0 26 26 -16Z" fill="#8e2145" stroke="${ink}" stroke-width="5" stroke-linejoin="round"/><path d="M-12 2Q0 12 12 2Q8 -6 0 -5Q-8 -6 -12 2Z" fill="#ff8fa6"/>
+  <g fill="#ffcf4a" stroke="${ink}" stroke-width="3" stroke-linejoin="round"><path d="M-92 -84l5 11 12 2-9 8 2 12-10-6-10 6 2-12-9-8 12-2z"/><path d="M88 -96l4 8 9 1-7 6 2 9-8-4-8 4 2-9-7-6 9-1z"/></g>`;
+  if (mood === 'sad') return body + `
+  <g fill="#9a6a3c"><circle cx="-34" cy="22" r="10"/><circle cx="32" cy="-62" r="7"/><circle cx="40" cy="36" r="6"/></g>
+  <path d="M-40 -52L-16 -44M40 -52L16 -44" stroke="${ink}" stroke-width="6" stroke-linecap="round"/>
+  <ellipse cx="-26" cy="-30" rx="8" ry="9" fill="${ink}"/><ellipse cx="26" cy="-30" rx="8" ry="9" fill="${ink}"/><circle cx="-28" cy="-33" r="3" fill="#fff"/><circle cx="24" cy="-33" r="3" fill="#fff"/>
+  <path d="M-18 2Q0 -14 18 2" fill="none" stroke="${ink}" stroke-width="6" stroke-linecap="round"/>
+  <path d="M30 -20Q24 -8 30 -2Q36 -8 30 -20Z" fill="#7fd3ff" stroke="${ink}" stroke-width="3" stroke-linejoin="round"/>`;
+  return toothBuddySVG();
+}
 
 /* ---------- 3–6: จัดจานฟันดี (drag or tap) ---------- */
 function tableScene() {
@@ -138,6 +157,7 @@ views.food36 = {
       placeItem();
       item.animate([{ transform: 'translate(-50%,-50%) scale(.3)', opacity: 0 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 1 }], { duration: 320, easing: 'cubic-bezier(.2,1.5,.4,1)' });
       item.addEventListener('pointerdown', startDrag);
+      if (i > 0) buddy.innerHTML = toothMoodSVG('calm');   // a fresh food: back to the usual face
       if (i === 0) { bubble.set('ลากอาหารใส่ช่องที่ถูกนะ', true); life.timeout(() => bubble.hide(), 4000); }
       else Voice.say(f.name);
     };
@@ -169,8 +189,10 @@ views.food36 = {
     life.on(window, 'pointermove', moveDrag); life.on(window, 'pointerup', endDrag); life.on(window, 'pointercancel', endDrag);
     life.onKill(() => { if (drag) drag.el.remove(); });
     const buddyMood = good => {
-      buddy.innerHTML = toothBuddySVG(good ? '' : '<g fill="#7a4a2a"><circle cx="-34" cy="18" r="9"/><circle cx="30" cy="-58" r="7"/></g>');
-      buddy.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-14px)' }, { transform: 'translateY(0)' }], { duration: 420 });
+      buddy.innerHTML = toothMoodSVG(good ? 'happy' : 'sad');
+      buddy.animate(good
+        ? [{ transform: 'translateY(0)' }, { transform: 'translateY(-16px)' }, { transform: 'translateY(0)' }, { transform: 'translateY(-8px)' }, { transform: 'translateY(0)' }]
+        : [{ transform: 'translateX(0)' }, { transform: 'translateX(-7px)' }, { transform: 'translateX(7px)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(0)' }], { duration: good ? 560 : 420 });
     };
     async function decide(goodBin) {
       if (busy || !item) return;
@@ -192,7 +214,8 @@ views.food36 = {
         buddyMood(true);
         const [x, y] = centerOf(target); FX.sparkle(x, y, 10);
         i++;
-        await life.wait(1300);
+        await life.waitVoice(1300);   // the next food comes only after the voice has finished
+        if (!life.alive) return;
         busy = false;
         if (i >= list.length) return finish();
         show();
@@ -204,6 +227,9 @@ views.food36 = {
         why.textContent = f.good ? `${f.name} ควรกินนะ: ${f.why}` : `${f.name} ไม่ควรกินนะ: ${f.why}`;
         Voice.say(why.textContent);
         buddyMood(false);
+        busy = true;                  // let the explanation finish before the child tries again
+        await life.waitVoice(600);
+        busy = false;
       }
     }
     binG.addEventListener('click', () => decide(true));
@@ -212,7 +238,7 @@ views.food36 = {
       setPill(); why.textContent = '';
       const stars = mistakes <= 1 ? 3 : mistakes <= 3 ? 2 : 1;
       bubble.set('จัดจานครบแล้ว เก่งมาก', true);
-      life.timeout(() => finishSheet('food36', {
+      life.afterVoice(() => finishSheet('food36', {
         stars, title: 'จัดจานฟันดีครบแล้ว!',
         pic: `<div class="row center" style="gap:2px">${GOOD_FOODS.map(f => `<img src="${foodIcon(f.id)}" alt="${f.name}" style="width:42px;height:42px">`).join('')}</div>`,
         text: mistakes ? `ตอบผิดไป ${mistakes} ครั้ง ลองใหม่ให้ได้ 3 ดาวนะ` : 'ไม่ผิดเลยสักครั้ง สุดยอด!',
