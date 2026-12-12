@@ -401,10 +401,10 @@ const CertPhoto = {
     return img;
   },
   canLiveCamera() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && window.isSecureContext !== false; },
-  coarse() { try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } },
-  /* live camera in a sheet on computers; phones use their own camera app */
+  /* the camera opens inside the page on phones and computers alike: handing over to the phone's camera app
+     fails in LINE / Facebook browsers, on phones that ignore the request, and when Android closes the page to free memory */
   async camera() {
-    if (this.coarse() || !this.canLiveCamera()) return this.fromFile(await this.pickFile(true));
+    if (!this.canLiveCamera()) return this.fromFile(await this.pickFile(true));
     let facing = 'user', stream = null;
     const video = h('video', { playsinline: true, autoplay: true, muted: true });
     video.muted = true;
@@ -441,10 +441,28 @@ const CertPhoto = {
       ], { modal: true, onClose: () => { if (!done) { done = true; stop(); res(null); } } });
       const ok = await start();
       if (!ok && !done) {
-        done = true; stop(); closeSheet();
-        toast('เปิดกล้องไม่ได้ เลือกรูปจากเครื่องแทนนะ', 'info', 2600);
-        res(await this.fromFile(await this.pickFile(true)));
+        done = true; stop();
+        res(await this.fallback());
       }
+    });
+  },
+  /* the in-page camera could not start (permission refused, no camera, browser without support):
+     browsers open the file picker only straight after a tap, so ask for one more tap */
+  fallback() {
+    return new Promise(res => {
+      let done = false;
+      const finish = v => { if (done) return; done = true; closeSheet(); res(v); };
+      openSheet([
+        h('h2', { text: 'เปิดกล้องในหน้านี้ไม่ได้' }),
+        h('p', { class: 'muted', text: 'กดปุ่มด้านล่างเพื่อใช้กล้องของเครื่อง หรือเลือกรูปที่มีอยู่แล้ว ถ้าเปิดลิงก์จาก LINE หรือ Facebook ลองเปิดใน Chrome หรือ Safari แล้วอนุญาตให้ใช้กล้องนะ' }),
+        h('div', { class: 'row' },
+          btn('ยกเลิก', 'white small', () => finish(null)),
+          btn('ใช้กล้องของเครื่อง', 'berry', async () => {
+            const picked = this.pickFile(true);   // must open in this tap
+            const img = await this.fromFile(await picked);
+            if (img) finish(img);
+          }, 'camera'))
+      ], { modal: true, onClose: () => { if (!done) { done = true; res(null); } } });
     });
   },
   /* drag to move, slider / wheel / pinch to zoom; resolves with { zoom, ox, oy } (ox, oy as parts of the photo width) or null */
@@ -554,7 +572,9 @@ views.cert = {
     /* for automated checks: put a picture in without the file picker */
     window.__fdpCertPhoto = img => { cert.img = fitPhotoToCert(img); cert.crop = { zoom: 1, ox: 0, oy: 0 }; bakePhoto(); syncPhoto(); redraw(); return [cert.img.width, cert.img.height, cert.photo.width, cert.photo.height]; };
 
-    const field = (label, input, note) => h('label', { class: 'field' }, h('span', { text: label }), input, note ? h('small', { class: 'muted', text: note }) : null);
+    /* a note in brackets after the label stays on one line and reads lighter than the label */
+    const fieldLabel = label => { const m = /^(.*?) (\(.*\))$/.exec(label); return m ? h('span', {}, m[1] + ' ', h('span', { text: m[2], style: 'white-space:nowrap;font-weight:400;opacity:.75' })) : h('span', { text: label }); };
+    const field = (label, input, note) => h('label', { class: 'field' }, fieldLabel(label), input, note ? h('small', { class: 'muted', text: note }) : null);
     const nameIn = h('input', { type: 'text', maxlength: '24', placeholder: 'ชื่อเล่น เช่น ต้นกล้า', autocomplete: 'off', enterkeyhint: 'done' });
     nameIn.value = cert.name;
     nameIn.addEventListener('input', () => { cert.name = nameIn.value; redraw(); });
@@ -579,7 +599,7 @@ views.cert = {
       seg.append(b);
     });
     const resetText = h('button', {
-      class: 'parent-link', type: 'button', text: 'ใช้คำของแบบนี้',
+      class: 'parent-link', type: 'button', text: '*กลับไปใช้คำเริ่มต้นของแบบนี้',
       onclick: () => { SFX.click(); const t = CERT_THEMES[cert.theme]; cert.head = t.head; cert.sub = t.sub; cert.editedHead = cert.editedSub = false; headIn.value = t.head; subIn.value = t.sub; redraw(); }
     });
 
@@ -602,14 +622,12 @@ views.cert = {
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 4000);
       FX.confetti(60); SFX.win();
-      if (CERT_FRAMED) toast('ถ้ารูปไม่ลงเครื่อง ใช้ปุ่ม "เปิดเป็นรูป" แล้วกดค้างที่รูปนะ', 'info', 3400);
+      if (CERT_FRAMED) showForLongPress(cv);   // downloads may be blocked inside a frame: let the parent long-press the picture
       else toast('บันทึกรูปแล้ว', 'good');
     }, 'save');
-    const openBtn = btn('เปิดเป็นรูป', 'white', () => { if (pics) { drawCert(c, pics); showForLongPress(cv); } }, 'image');
 
     root.append(
       h('div', { class: 'cert-preview' }, cv),
-      h('div', { class: 'row center cert-actions' }, saveBtn, openBtn),
       h('div', { class: 'card' },
         h('h2', { text: 'รูปและชื่อของน้อง' }),
         photoRow,
@@ -617,10 +635,11 @@ views.cert = {
       h('div', { class: 'card' },
         h('h2', { text: 'เลือกแบบ' }),
         seg,
-        field('คำชม', headIn),
-        field('ข้อความบรรทัดล่าง', subIn),
+        field('คำชม (สามารถพิมพ์ข้อความอื่นได้นะ)', headIn),
+        field('ข้อความบรรทัดล่าง (สามารถพิมพ์ข้อความอื่นได้นะ)', subIn),
         h('div', { class: 'links', style: 'justify-content:flex-start' }, resetText)),
-      h('p', { class: 'muted cert-note', text: 'รูปและชื่ออยู่ในหน้านี้เท่านั้น ไม่ได้ส่งไปที่ใด และไม่ได้เก็บไว้ในเครื่อง เมื่อปิดหน้านี้จะหายไป' }));
+      h('p', { class: 'muted cert-note', text: 'รูปและชื่ออยู่ในหน้านี้เท่านั้น ไม่ได้ส่งไปที่ใด และไม่ได้เก็บไว้ในเครื่อง เมื่อปิดหน้านี้จะหายไป' }),
+      h('div', { class: 'row center cert-actions', style: 'margin:6px 0 22px' }, saveBtn));   // save comes last, after the name and wording are set
     redraw();
   }
 };

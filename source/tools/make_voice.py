@@ -66,6 +66,7 @@ def lines_for(module):
                       f"{f['name']} {'ควรกินนะ' if f['good'] else 'ไม่ควรกินนะ'}: {f['why']}"]
     if module == '60-cup':
         found += [f'เปลี่ยนทัน {ok} จาก 10 ครั้ง' for ok in range(11)]                               # cup36 score
+        found += [f'{n}ยังไม่ได้ยกขวดนะ' for n in ('โกโก้', 'ปุยฝ้าย', 'แพนแพน')]                    # cup36 pressed a friend with no bottle
     if module == '70-floss':
         found += [f'{n} ครั้งแล้ว' for n in (1, 2)]                                                   # floss strokes
     seen, out = set(), []
