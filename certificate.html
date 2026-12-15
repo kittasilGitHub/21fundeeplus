@@ -2472,15 +2472,24 @@ function certIsPhone() {
 }
 function certInAppBrowser() { return /\bLine\/|FBAN|FBAV|FB_IAB|Instagram|TikTok|musical_ly/i.test(navigator.userAgent || ''); }
 function showForLongPress(cv, downloaded) {
-  let url = '';
-  try { url = cv.toDataURL('image/png'); } catch (e) { url = ''; }
-  if (!url) return;
+  /* Chrome on Android ignores long-press on a picture whose address is a huge data: URL (a PNG of the certificate with a photo is several MB,
+     past Chrome's 2 MB address limit), so the sheet shows a short blob: link to the picture instead */
+  certBlob(cv).then(blob => {
+    let url = '';
+    try { url = blob ? URL.createObjectURL(blob) : cv.toDataURL('image/jpeg', 0.92); } catch (e) { url = ''; }
+    if (!url) return;
+    const pic = h('img', { src: url, alt: 'เกียรติบัตรของ' + certDisplayName(), draggable: 'true',
+      style: 'width:100%;border-radius:14px;border:3px solid #2a1b5e;-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto;pointer-events:auto;touch-action:auto' });
+    showLongPressSheet(pic, downloaded, () => { if (url.startsWith('blob:')) setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 1000); });
+  });
+}
+function showLongPressSheet(pic, downloaded, onClose) {
   openSheet([
     h('h2', { text: 'กดค้างที่รูปเพื่อบันทึก' }),
     h('p', { class: 'muted', style: 'margin:0 0 10px', text: 'กดนิ้วค้างไว้ที่รูปด้านล่าง แล้วเลือก "บันทึกรูปภาพ" (หรือ "ดาวน์โหลดรูปภาพ") รูปจะไปอยู่ในอัลบั้มรูปของเครื่อง' + (downloaded ? ' ส่วนไฟล์ที่ดาวน์โหลดไว้แล้วอยู่ในโฟลเดอร์ดาวน์โหลด (แอปไฟล์)' : '') }),
-    h('img', { src: url, alt: 'เกียรติบัตรของ' + certDisplayName(), style: 'width:100%;border-radius:14px;border:3px solid #2a1b5e' }),
+    pic,
     h('div', { class: 'row' }, btn('ปิด', 'white', closeSheet))
-  ]);
+  ], { onClose });
 }
 
 views.cert = {
