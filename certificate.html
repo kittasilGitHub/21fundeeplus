@@ -2465,12 +2465,19 @@ function certHostDownloads() {
   return Promise.resolve(null);
 }
 function certBlob(cv) { return new Promise(res => { try { cv.toBlob(b => res(b), 'image/png'); } catch (e) { res(null); } }); }
-function showForLongPress(cv) {
+/* phones: a downloaded file goes to Downloads / the Files app, not the photo album, and the browsers inside LINE / Facebook / Instagram often can't download at all */
+function certIsPhone() {
+  const ua = navigator.userAgent || '';
+  return /Android|iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+}
+function certInAppBrowser() { return /\bLine\/|FBAN|FBAV|FB_IAB|Instagram|TikTok|musical_ly/i.test(navigator.userAgent || ''); }
+function showForLongPress(cv, downloaded) {
   let url = '';
   try { url = cv.toDataURL('image/png'); } catch (e) { url = ''; }
   if (!url) return;
   openSheet([
     h('h2', { text: 'กดค้างที่รูปเพื่อบันทึก' }),
+    h('p', { class: 'muted', style: 'margin:0 0 10px', text: 'กดนิ้วค้างไว้ที่รูปด้านล่าง แล้วเลือก "บันทึกรูปภาพ" (หรือ "ดาวน์โหลดรูปภาพ") รูปจะไปอยู่ในอัลบั้มรูปของเครื่อง' + (downloaded ? ' ส่วนไฟล์ที่ดาวน์โหลดไว้แล้วอยู่ในโฟลเดอร์ดาวน์โหลด (แอปไฟล์)' : '') }),
     h('img', { src: url, alt: 'เกียรติบัตรของ' + certDisplayName(), style: 'width:100%;border-radius:14px;border:3px solid #2a1b5e' }),
     h('div', { class: 'row' }, btn('ปิด', 'white', closeSheet))
   ]);
@@ -2554,6 +2561,7 @@ views.cert = {
       drawCert(c, pics);
       const blob = await certBlob(cv);
       if (!blob) { showForLongPress(cv); return; }
+      if (certInAppBrowser()) { FX.confetti(60); SFX.win(); showForLongPress(cv); return; }
       if (hostDl) {
         hostDl.save({ filename: fname(), data: blob }).then(
           () => toast('บันทึกรูปแล้ว', 'good'),
@@ -2565,7 +2573,7 @@ views.cert = {
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 4000);
       FX.confetti(60); SFX.win();
-      if (CERT_FRAMED) showForLongPress(cv);   // downloads may be blocked inside a frame: let the parent long-press the picture
+      if (CERT_FRAMED || certIsPhone()) showForLongPress(cv, !CERT_FRAMED);   // downloads may be blocked inside a frame, and on phones the file doesn't reach the photo album: offer press-and-hold too
       else toast('บันทึกรูปแล้ว', 'good');
     }, 'save');
 
