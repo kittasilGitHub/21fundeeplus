@@ -522,31 +522,92 @@ function certHostDownloads() {
   return Promise.resolve(null);
 }
 function certBlob(cv) { return new Promise(res => { try { cv.toBlob(b => res(b), 'image/png'); } catch (e) { res(null); } }); }
-/* phones: a downloaded file goes to Downloads / the Files app, not the photo album, and the browsers inside LINE / Facebook / Instagram often can't download at all */
-function certIsPhone() {
-  const ua = navigator.userAgent || '';
-  return /Android|iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+/* phones: a downloaded file goes to Downloads / the Files app, not the photo album, and the browsers inside LINE / Facebook / Instagram can't download.
+   Long-press on the picture works on iPhone; on Android it doesn't (in-app browsers show no menu, and Chrome doesn't reliably offer one for a
+   generated picture), so Android gets a tap button that downloads the file, and in-app browsers get a button that reopens the page in the real browser. */
+function certUA() { return navigator.userAgent || ''; }
+function certIsAndroid() { return /Android/i.test(certUA()); }
+function certIsIOS() { const ua = certUA(); return /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1); }
+function certIsPhone() { return certIsAndroid() || certIsIOS(); }
+function certIsLine() { return /\bLine\//i.test(certUA()); }
+function certInAppBrowser() { return /\bLine\/|FBAN|FBAV|FB_IAB|Instagram|TikTok|musical_ly|; wv\)/i.test(certUA()); }
+function certFileName() { return `เกียรติบัตร-${certDisplayName().replace(/[\\/:*?"<>|]+/g, '')}.png`; }
+function certDownload(url) {
+  const a = h('a', { href: url, download: certFileName(), style: 'display:none' });
+  document.body.append(a); a.click(); a.remove();
 }
-function certInAppBrowser() { return /\bLine\/|FBAN|FBAV|FB_IAB|Instagram|TikTok|musical_ly/i.test(navigator.userAgent || ''); }
+/* name, design and texts travel in ?c= so they survive reopening the page in another browser (the photo can't: it stays on this device) */
+function certStateParam() {
+  const s = { n: cert.name, t: cert.theme };
+  if (cert.editedHead) s.h = cert.head;
+  if (cert.editedSub) s.s = cert.sub;
+  try { return btoa(unescape(encodeURIComponent(JSON.stringify(s)))); } catch (e) { return ''; }
+}
+function certRestoreState() {
+  let u;
+  try { u = new URL(location.href); } catch (e) { return; }
+  const p = u.searchParams.get('c');
+  if (p) {
+    try {
+      const s = JSON.parse(decodeURIComponent(escape(atob(p))));
+      if (typeof s.n === 'string') cert.name = s.n.slice(0, 24);
+      if (s.t && CERT_THEMES[s.t]) { cert.theme = s.t; cert.head = CERT_THEMES[s.t].head; cert.sub = CERT_THEMES[s.t].sub; }
+      if (typeof s.h === 'string') { cert.head = s.h.slice(0, 28); cert.editedHead = true; }
+      if (typeof s.s === 'string') { cert.sub = s.s.slice(0, 40); cert.editedSub = true; }
+    } catch (e) { /* ignore a broken link */ }
+  }
+  if (p || u.searchParams.has('openExternalBrowser')) {
+    u.searchParams.delete('c'); u.searchParams.delete('openExternalBrowser');
+    try { history.replaceState(history.state, '', u.href); } catch (e) { /* ignore */ }
+  }
+}
+function certExternalUrl() {
+  const u = new URL(location.href);
+  const st = certStateParam(); if (st) u.searchParams.set('c', st);
+  if (certIsLine()) { u.searchParams.set('openExternalBrowser', '1'); return u.href; }   // LINE opens this in the phone's own browser
+  if (certIsAndroid()) {
+    return 'intent://' + u.host + u.pathname + u.search + u.hash + '#Intent;scheme=' + u.protocol.replace(':', '') +
+      ';package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(u.href) + ';end';
+  }
+  return null;
+}
 function showForLongPress(cv, downloaded) {
-  /* Chrome on Android ignores long-press on a picture whose address is a huge data: URL (a PNG of the certificate with a photo is several MB,
-     past Chrome's 2 MB address limit), so the sheet shows a short blob: link to the picture instead */
-  certBlob(cv).then(blob => {
-    let url = '';
-    try { url = blob ? URL.createObjectURL(blob) : cv.toDataURL('image/jpeg', 0.92); } catch (e) { url = ''; }
-    if (!url) return;
-    const pic = h('img', { src: url, alt: 'เกียรติบัตรของ' + certDisplayName(), draggable: 'true',
-      style: 'width:100%;border-radius:14px;border:3px solid #2a1b5e;-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto;pointer-events:auto;touch-action:auto' });
-    showLongPressSheet(pic, downloaded, () => { if (url.startsWith('blob:')) setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 1000); });
-  });
+  certBlob(cv).then(blob => { if (blob) certSaveSheet(blob, 'longpress', downloaded); });
 }
-function showLongPressSheet(pic, downloaded, onClose) {
-  openSheet([
-    h('h2', { text: 'กดค้างที่รูปเพื่อบันทึก' }),
-    h('p', { class: 'muted', style: 'margin:0 0 10px', text: 'กดนิ้วค้างไว้ที่รูปด้านล่าง แล้วเลือก "บันทึกรูปภาพ" (หรือ "ดาวน์โหลดรูปภาพ") รูปจะไปอยู่ในอัลบั้มรูปของเครื่อง' + (downloaded ? ' ส่วนไฟล์ที่ดาวน์โหลดไว้แล้วอยู่ในโฟลเดอร์ดาวน์โหลด (แอปไฟล์)' : '') }),
-    pic,
-    h('div', { class: 'row' }, btn('ปิด', 'white', closeSheet))
-  ], { onClose });
+/* mode: 'longpress' (iPhone, or inside a frame), 'android' (file already downloaded), 'inapp' (LINE / Facebook / ... browsers) */
+function certSaveSheet(blob, mode, downloaded) {
+  let url = '';
+  try { url = URL.createObjectURL(blob); } catch (e) { return; }
+  const pic = h('img', { src: url, alt: 'เกียรติบัตรของ' + certDisplayName(),
+    style: 'width:100%;border-radius:14px;border:3px solid #2a1b5e;-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto' });
+  const close = btn('ปิด', 'white', closeSheet);
+  let kids;
+  if (mode === 'android') {
+    kids = [
+      h('h2', { text: 'บันทึกรูปแล้ว' }),
+      h('p', { class: 'muted', style: 'margin:0 0 10px', text: 'รูปอยู่ในโฟลเดอร์ "Download" ของเครื่อง เปิดดูได้ในแอปแกลเลอรี (อัลบั้ม Download) หรือแอปไฟล์ ถ้ายังไม่เห็นรูป กดปุ่ม "บันทึก"' }),
+      pic,
+      h('div', { class: 'row' }, close, btn('บันทึก', 'mint', () => { certDownload(url); toast('กำลังบันทึกรูป…', 'good'); }, 'save'))
+    ];
+  } else if (mode === 'inapp') {
+    const ext = certExternalUrl();
+    kids = [
+      h('h2', { text: 'เปิดในเบราว์เซอร์เพื่อบันทึกรูป' }),
+      h('p', { class: 'muted', style: 'margin:0 0 10px', text: 'แอปที่เปิดหน้านี้อยู่ (เช่น LINE หรือ Facebook) บันทึกรูปไม่ได้ ' +
+        (ext ? 'กดปุ่ม "เปิดในเบราว์เซอร์" ด้านล่าง' : 'กดปุ่ม ⋯ หรือ ⋮ ที่มุมขวาบน แล้วเลือก "เปิดในเบราว์เซอร์" (หรือ "เปิดใน Safari")') +
+        ' แล้วกด "บันทึกรูปลงเครื่อง" อีกครั้ง' + (ext ? ' ชื่อและข้อความจะติดไปด้วย' : '') + (cert.photo ? ' แต่ต้องใส่รูปน้องใหม่อีกครั้ง' : '') }),
+      pic,
+      h('div', { class: 'row' }, close, ext ? btn('เปิดในเบราว์เซอร์', 'mint', () => { location.href = ext; }, 'next') : null)
+    ];
+  } else {
+    kids = [
+      h('h2', { text: 'กดค้างที่รูปเพื่อบันทึก' }),
+      h('p', { class: 'muted', style: 'margin:0 0 10px', text: 'กดนิ้วค้างไว้ที่รูปด้านล่าง แล้วเลือก "บันทึกรูปภาพ" รูปจะไปอยู่ในแอปรูปภาพของเครื่อง' + (downloaded ? ' ส่วนไฟล์ที่ดาวน์โหลดไว้แล้วอยู่ในแอปไฟล์ (โฟลเดอร์ดาวน์โหลด)' : '') }),
+      pic,
+      h('div', { class: 'row' }, close)
+    ];
+  }
+  openSheet(kids, { onClose: () => setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 1000) });
 }
 
 views.cert = {
@@ -554,6 +615,7 @@ views.cert = {
   enter(root) {
     root.className = 'page cert-page';
     const life = L;
+    certRestoreState();
     const cv = h('canvas', { width: CERT_W, height: CERT_H, role: 'img', 'aria-label': 'ตัวอย่างเกียรติบัตร' });
     const c = cv.getContext('2d');
     let pics = null, queued = false;
@@ -619,27 +681,27 @@ views.cert = {
       onclick: () => { SFX.click(); const t = CERT_THEMES[cert.theme]; cert.head = t.head; cert.sub = t.sub; cert.editedHead = cert.editedSub = false; headIn.value = t.head; subIn.value = t.sub; redraw(); }
     });
 
-    const fname = () => `เกียรติบัตร-${certDisplayName().replace(/[\\/:*?"<>|]+/g, '')}.png`;
     let hostDl = null;
     certHostDownloads().then(d => { if (d && life.alive) hostDl = d; });
     const saveBtn = btn('บันทึกรูปลงเครื่อง', 'mint', async () => {
       if (!pics) return;
       drawCert(c, pics);
       const blob = await certBlob(cv);
-      if (!blob) { showForLongPress(cv); return; }
-      if (certInAppBrowser()) { FX.confetti(60); SFX.win(); showForLongPress(cv); return; }
+      if (!blob) { toast('บันทึกรูปไม่สำเร็จ ลองใหม่อีกครั้งนะ', 'bad'); return; }
       if (hostDl) {
-        hostDl.save({ filename: fname(), data: blob }).then(
+        hostDl.save({ filename: certFileName(), data: blob }).then(
           () => toast('บันทึกรูปแล้ว', 'good'),
-          err => { if (!(err && err.code === 'declined')) showForLongPress(cv); });
+          err => { if (!(err && err.code === 'declined')) certSaveSheet(blob, 'longpress'); });
         return;
       }
-      const url = URL.createObjectURL(blob);
-      const a = h('a', { href: url, download: fname(), style: 'display:none' });
-      document.body.append(a); a.click(); a.remove();
-      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 4000);
       FX.confetti(60); SFX.win();
-      if (CERT_FRAMED || certIsPhone()) showForLongPress(cv, !CERT_FRAMED);   // downloads may be blocked inside a frame, and on phones the file doesn't reach the photo album: offer press-and-hold too
+      if (!CERT_FRAMED && certInAppBrowser()) { certSaveSheet(blob, 'inapp'); return; }   // these browsers can't download
+      const url = URL.createObjectURL(blob);
+      certDownload(url);
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 4000);
+      if (CERT_FRAMED) certSaveSheet(blob, 'longpress');            // downloads may be blocked inside a frame
+      else if (certIsAndroid()) certSaveSheet(blob, 'android');
+      else if (certIsIOS()) certSaveSheet(blob, 'longpress', true);  // the file went to the Files app: long-press puts it in Photos
       else toast('บันทึกรูปแล้ว', 'good');
     }, 'save');
 
