@@ -1,5 +1,5 @@
 /* ================= 3–6: ไหมขัดฟัน (4 ขั้นตามเอกสาร v3)
-   1 เลื่อยผ่านจุดสัมผัสเบาๆ (กดลงตรงๆ จะบาดเหงือก) 2 โอบตัว C 3 ขึ้น-ลง 2–3 ครั้งทีละซี่ 4 เลื่อยออก แล้วไปซอกต่อไป (no wiping step) ================= */
+   1 เลื่อยผ่านจุดสัมผัสเบาๆ (กดลงตรงๆ จะบาดเหงือก) 2 โอบตัว C 3 ขึ้น-ลง 2–3 ครั้งทีละซี่ 4 เลื่อยออก (one gap; no wiping step) ================= */
 /* the real floss pick shown on the cover (photo supplied by the project owner) */
 GAME_INFO.floss36.photo = { src: '__IMG:floss-pick.png__', cap: 'ไหมขัดฟันแบบมีด้ามจับ (ของจริง)', note: 'ผู้ปกครองช่วยใช้ให้ลูกได้นะ' };
 
@@ -19,13 +19,13 @@ views.floss36 = {
     const life = L;
     const lv = makeLevels(4, ['เลื่อยผ่าน', 'โอบตัว C', 'ขึ้น-ลง', 'เอาออก']);
     const gapsEl = h('div', { class: 'score', 'aria-label': 'ซอกฟันที่ทำแล้ว' });
-    const GAPS = [{ flip: false, name: 'ซอกฟันกรามล่าง ซ้าย' }, { flip: true, name: 'ซอกฟันกรามบน ขวา' }, { flip: false, name: 'ซอกฟันกรามล่าง ขวา' }];
+    const GAPS = [{ flip: false, name: 'ซอกฟันกรามล่าง ซ้าย' }];   /* one gap only */
     GAPS.forEach(() => gapsEl.append(h('i')));
     const card = h('div', { class: 'scene-card stage-card' });
     const bubble = makeBubble(card);
     const task = taskBox();
     const hint = h('p', { class: 'hint' });
-    root.append(gapsEl, lv.el, card, task.el, hint);
+    root.append(...(GAPS.length > 1 ? [gapsEl] : []), lv.el, card, task.el, hint);
 
     /* ---- geometry: two molars touching at (500, CY); the right tooth is the mirror image ---- */
     const SA = 0.78;
@@ -189,7 +189,7 @@ views.floss36 = {
     }
     function finish() {
       finished = true; lv.set(4); mood = 'happy';
-      say('ซอกฟันสะอาดครบทุกซอกแล้ว');
+      say(GAPS.length > 1 ? 'ซอกฟันสะอาดครบทุกซอกแล้ว' : 'ซอกฟันสะอาดแล้ว เก่งมาก');
       const stars = snaps === 0 ? 3 : snaps <= 2 ? 2 : 1;
       life.afterVoice(() => finishSheet('floss36', {
         stars, pic: PIC.floss36(), title: 'ซอกฟันสะอาดแล้ว!',
@@ -432,6 +432,7 @@ Voice.addClips({
   "โอ๊ย! อย่ากดไหมลงตรงๆ เหงือกจะบาด ค่อยๆ เลื่อยไปมานะ": "__MP3:tts/1a28cae4e633.mp3__",
   "ซอกนี้สะอาดแล้ว ไปซอกต่อไป": "__MP3:tts/94b2a4310963.mp3__",
   "ซอกฟันสะอาดครบทุกซอกแล้ว": "__MP3:tts/df2ea0c37b29.mp3__",
+  "ซอกฟันสะอาดแล้ว เก่งมาก": "__MP3:tts/3bb703ea8d46.mp3__",
   "1 ครั้งแล้ว": "__MP3:tts/ca99dcf50c5f.mp3__",
   "2 ครั้งแล้ว": "__MP3:tts/27f66f93e2a6.mp3__"
 });
